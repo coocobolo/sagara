@@ -43,5 +43,6 @@ test {
     _ = @import("kit_overlay_test.zig");
     _ = @import("pacing_test.zig");
     _ = @import("pointer_test.zig");
+    _ = @import("modal_test.zig");
     std.testing.refAllDecls(@This());
 }

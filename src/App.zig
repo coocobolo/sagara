@@ -23,10 +23,10 @@ const system = posix.system;
 
 const rex = @import("root.zig");
 pub const KitOverlay = @import("KitOverlay.zig");
+const Modal = @import("Modal.zig");
 const Pacing = @import("Pacing.zig");
 const Pointer = @import("Pointer.zig");
 const alert_dialog = @import("kit/alert_dialog.zig");
-const icons = @import("kit/icons.zig");
 
 const unicode = rex.unicode;
 
@@ -168,8 +168,6 @@ ascii_overlay: ?*renderer_mod.AsciiOverlay = null,
 ascii_frames: ?kit_ascii_canvas.Frames = null,
 /// Monotonic animation clock and redraw pacer for the fullscreen ASCII overlay.
 ascii_state: wellbeing.Overlay = .{},
-/// Config or startup banner deferred while this window was unfocused.
-pending_banner: ?PendingAlert = null,
 
 window: Window,
 /// Owns the native platform process for this application's lifetime.
@@ -192,11 +190,8 @@ content_scale: f32,
 /// or from the event loop when no size change follows.
 content_scale_pending: ?f32 = null,
 
-quit_confirmed: bool = false,
-skip_next_char: bool = false,
-dialog_kind: DialogKind = .none,
-clipboard_session: ClipboardSession = .{},
-pending_clipboard: PendingClipboard = .none,
+// Modal dialog, OSC 52 clipboard, and banner state
+modal: Modal,
 
 // Frame pacing, blink timers, focus and size tracking
 pacing: Pacing,
@@ -207,9 +202,6 @@ wellbeing_sync_error: ?wellbeing.Wellbeing.SyncError = null,
 frame_buffer_size: Dimension(u16),
 /// Top-left pixel origin of cell `(0, 0)` within the framebuffer (scaled inner padding).
 grid_origin: [2]f32 = .{ 0.0, 0.0 },
-/// Main-thread copy of an OSC 52 write, with room for the NUL GLFW needs.
-/// Owned; freed in `deinit`.
-clipboard_buf: *[terminal_option.max_clipboard_bytes + 1]u8,
 
 // Environment data
 dirs: rex.dirs.Application,
@@ -279,7 +271,7 @@ pub fn init(
             return error.NoFontFile;
         },
     };
-    var startup_banner = configBanner(&loaded);
+    var startup_banner = Modal.configBanner(&loaded);
     var config_arena = loaded.takeArena();
     errdefer config_arena.deinit();
     var active_config = loaded.config;
@@ -325,7 +317,7 @@ pub fn init(
             else
                 "[shell] failed to start; started the login shell instead";
             log.err("{s}", .{message});
-            startup_banner = PendingAlert.init(.err, "Shell error", message);
+            startup_banner = .init(.err, "Shell error", message);
             break :blk try process.spawnShell(gpa, io, .{}, login_shell, block.slice, &failure);
         },
         else => return err,
@@ -427,9 +419,6 @@ pub fn init(
     var driver: Driver = .{ .threaded = try ThreadedDriverType.create(gpa, io, pty, driver_options, latency) };
     errdefer driver.deinit();
 
-    const clipboard_buf = try gpa.create([terminal_option.max_clipboard_bytes + 1]u8);
-    errdefer gpa.destroy(clipboard_buf);
-
     const background_alpha = active_config.window.background.alpha;
 
     const classifier = try unicode.Classifier.init(active_config.selection.classifier);
@@ -452,7 +441,7 @@ pub fn init(
     errdefer if (kit) |k| k.destroy(gpa);
     var ascii_frames = loadAsciiFrames(gpa, io, active_config.window.wellbeing_ascii.file);
     errdefer if (ascii_frames) |*frames| frames.deinit(gpa);
-    var initial_pending_banner: ?PendingAlert = null;
+    var initial_pending_banner: ?Modal.PendingAlert = null;
     if (kit) |k| {
         k.configure(.fromConfig(active_config.ui, active_config.window));
         if (active_config.wellbeing.enabled and active_config.window.wellbeing_widget.default_visible) {
@@ -470,6 +459,9 @@ pub fn init(
         }
     }
 
+    var modal: Modal = try .init(gpa, initial_pending_banner);
+    errdefer modal.deinit(gpa);
+
     self.* = .{
         .io = io,
         .driver = driver,
@@ -477,6 +469,7 @@ pub fn init(
         .latency_path = latency_path,
         .window = win,
         .platform = app_platform,
+        .modal = modal,
         .pacing = .init(
             active_config.cursor.blink_interval_ms,
             active_config.cursor.rapid_blink_interval_ms,
@@ -503,9 +496,7 @@ pub fn init(
         .wellbeing_watch = wellbeing_watch,
         .kit = kit,
         .ascii_frames = ascii_frames,
-        .pending_banner = initial_pending_banner,
         .frame_buffer_size = .empty,
-        .clipboard_buf = clipboard_buf,
         .word_classifier = classifier,
     };
 }
@@ -531,7 +522,7 @@ pub fn deinit(self: *App, gpa: std.mem.Allocator) void {
     self.driver.deinit();
     self.window.deinit();
     self.platform.deinit();
-    gpa.destroy(self.clipboard_buf);
+    self.modal.deinit(gpa);
     if (latency_trace.enabled) {
         // The driver's worker has been joined, so the trace is complete.
         if (self.latency.?.writeFile(self.io, self.latency_path)) {
@@ -581,7 +572,7 @@ pub fn run(self: *App) !void {
 
     start: while (true) {
         if (self.window.shouldClose()) {
-            if (self.config.window.on_close == .close or self.quit_confirmed) break :start;
+            if (self.config.window.on_close == .close or self.modal.isQuitConfirmed()) break :start;
             self.requestQuit();
         }
         const now = std.Io.Clock.Timestamp.now(self.io, .awake);
@@ -1519,7 +1510,7 @@ fn pushOrDeferBanner(
     kit: ?*KitOverlay,
     focused: bool,
     banner_enabled: bool,
-    pending_banner: *?PendingAlert,
+    pending_banner: *?Modal.PendingAlert,
     kind: kit_alert.Kind,
     title: []const u8,
     description: []const u8,
@@ -1529,7 +1520,7 @@ fn pushOrDeferBanner(
         return false;
     }
     if (!focused) {
-        pending_banner.* = PendingAlert.init(kind, title, description);
+        pending_banner.* = .init(kind, title, description);
         return false;
     }
     pending_banner.* = null;
@@ -1541,7 +1532,7 @@ fn flushDeferredBanner(
     kit: ?*KitOverlay,
     focused: bool,
     banner_enabled: bool,
-    pending_banner: *?PendingAlert,
+    pending_banner: *?Modal.PendingAlert,
 ) bool {
     if (!focused or !banner_enabled) return false;
     const b = pending_banner.* orelse return false;
@@ -1551,7 +1542,7 @@ fn flushDeferredBanner(
 }
 
 /// Pushes a concise toast notification into the UI kit stack when focused.
-pub fn notifySimple(self: *App, title: []const u8, description: []const u8, kind: kit_toast.Kind) void {
+fn notifySimple(self: *App, title: []const u8, description: []const u8, kind: kit_toast.Kind) void {
     const kit = self.kit orelse return;
     if (pushFocusedToast(kit, self.window_focused, self.config.window.toast, title, description, kind)) {
         self.applyEffects(.of(.redraw));
@@ -1559,23 +1550,22 @@ pub fn notifySimple(self: *App, title: []const u8, description: []const u8, kind
 }
 
 fn showAlert(self: *App, kind: kit_alert.Kind, title: []const u8, description: []const u8) void {
-    if (pushOrDeferBanner(
-        self.kit,
-        self.window_focused,
-        self.config.window.banner.enabled,
-        &self.pending_banner,
-        kind,
-        title,
-        description,
-    )) {
-        self.applyEffects(.of(.redraw));
+    if (self.modal.deferOrClearBanner(self.window_focused, self.config.window.banner.enabled, kind, title, description)) {
+        if (self.kit) |kit| {
+            if (kit.showAlert(.{ .kind = kind, .title = title, .description = description })) {
+                self.applyEffects(.of(.redraw));
+            }
+        }
     }
 }
 
 /// Surfaces a banner deferred while unfocused when this window gains focus.
-pub fn applyPendingBanner(self: *App) void {
-    if (flushDeferredBanner(self.kit, self.window_focused, self.config.window.banner.enabled, &self.pending_banner)) {
-        self.applyEffects(.of(.redraw));
+fn applyPendingBanner(self: *App) void {
+    const banner = self.modal.takeDeferredBanner(self.window_focused, self.config.window.banner.enabled) orelse return;
+    if (self.kit) |kit| {
+        if (kit.showAlert(banner.request())) {
+            self.applyEffects(.of(.redraw));
+        }
     }
 }
 
@@ -1676,7 +1666,7 @@ pub fn reloadConfig(self: *App) void {
     // first warning after `self.config` is swapped so changes to `[banner]`
     // take effect immediately.
     if (loaded.firstError() != null) {
-        if (configBanner(&loaded)) |*banner| {
+        if (Modal.configBanner(&loaded)) |*banner| {
             const req = banner.request();
             self.showAlert(req.kind, req.title, req.description);
         }
@@ -1740,20 +1730,18 @@ pub fn reloadConfig(self: *App) void {
     if (self.kit) |kit| {
         kit.configure(.fromConfig(self.config.ui, self.config.window));
         if (!self.config.window.banner.enabled) {
-            self.pending_banner = null;
+            self.modal.pending_banner = null;
             if (kit.dismissAlert()) self.applyEffects(.of(.redraw));
-        } else if (configBanner(&loaded)) |*banner| {
+        } else if (Modal.configBanner(&loaded)) |*banner| {
             const req = banner.request();
             self.showAlert(req.kind, req.title, req.description);
         } else {
-            self.pending_banner = null;
+            self.modal.pending_banner = null;
             if (kit.dismissAlert()) self.applyEffects(.of(.redraw));
         }
-    } else if (!self.config.window.banner.enabled or configBanner(&loaded) == null) {
-        self.pending_banner = null;
+    } else if (!self.config.window.banner.enabled or Modal.configBanner(&loaded) == null) {
+        self.modal.pending_banner = null;
     }
-    if (self.config.clipboard.osc52_write != .ask) self.clipboard_session.allow_write = false;
-    if (self.config.clipboard.osc52_read != .ask) self.clipboard_session.allow_read = false;
     self.reconcilePendingClipboard();
     self.syncWindowEffects();
     self.renderer.setModalBlur(self.config.window.modal.blur, self.config.window.modal.blur_radius);
@@ -2074,62 +2062,6 @@ fn logConfigDiagnostics(gpa: std.mem.Allocator, loaded: *const Loaded) void {
     if (counts.errors > 0) log.err("config problems:\n{s}", .{text}) else log.warn("config warnings:\n{s}", .{text});
 }
 
-const PendingAlert = struct {
-    kind: kit_alert.Kind,
-    title_buf: [kit_alert.title_capacity]u8 = undefined,
-    title_len: u8 = 0,
-    description_buf: [kit_alert.description_capacity]u8 = undefined,
-    description_len: u16 = 0,
-
-    fn init(kind: kit_alert.Kind, title: []const u8, description: []const u8) PendingAlert {
-        var out: PendingAlert = .{ .kind = kind };
-        const tlen = @min(title.len, out.title_buf.len);
-        @memcpy(out.title_buf[0..tlen], title[0..tlen]);
-        out.title_len = @intCast(tlen);
-        const mlen = @min(description.len, out.description_buf.len);
-        @memcpy(out.description_buf[0..mlen], description[0..mlen]);
-        out.description_len = @intCast(mlen);
-        return out;
-    }
-
-    fn request(self: *const PendingAlert) kit_alert.Request {
-        return .{
-            .kind = self.kind,
-            .title = self.title_buf[0..self.title_len],
-            .description = self.description_buf[0..self.description_len],
-        };
-    }
-};
-
-/// The alert for the first error of `loaded`, else its first warning.
-fn configBanner(loaded: *const Loaded) ?PendingAlert {
-    if (loaded.firstError()) |problem| switch (problem) {
-        .unreadable => |u| {
-            var buf: [128]u8 = undefined;
-            const name = std.fs.path.basename(u.layer.source.label);
-            const message = std.fmt.bufPrint(&buf, "cannot read {s}: {s}", .{ name, @errorName(u.err) }) catch "cannot read a config file";
-            return PendingAlert.init(.err, "Config error", message);
-        },
-        .syntax => |e| return diagnosticBanner(&e.layer.state.loaded, .{ .syntax = e.err }),
-    };
-    if (loaded.firstWarning()) |w| return diagnosticBanner(&w.layer.state.loaded, .{ .sema = w.err });
-    return null;
-}
-
-fn diagnosticBanner(file: *const diagnostics.File, d: diagnostics.Diagnostic) PendingAlert {
-    const kind: kit_alert.Kind, const prefix: []const u8 = switch (d.severity()) {
-        .err => .{ .err, "Config error" },
-        .warn => .{ .warn, "Config warning" },
-    };
-    const loc = file.tree.tokenLocation(d.token());
-    var title_buf: [64]u8 = undefined;
-    const title = std.fmt.bufPrint(&title_buf, "{s} (line {d}, col {d})", .{ prefix, loc.line + 1, loc.column + 1 }) catch prefix;
-    var message_buf: [256]u8 = undefined;
-    var w: std.Io.Writer = .fixed(&message_buf);
-    diagnostics.renderMessage(file, d, &w) catch {};
-    return PendingAlert.init(kind, title, w.buffered());
-}
-
 /// Requests closing the terminal window, opening the quit confirmation modal
 /// when `on_close` asks for it.
 pub fn requestQuit(self: *App) void {
@@ -2142,15 +2074,15 @@ pub fn requestQuit(self: *App) void {
         self.confirmQuit();
         return;
     };
-    if (!ask or self.dialog_kind == .quit) {
+    if (!ask or self.modal.phase == .quit_confirm) {
         self.confirmQuit();
         return;
     }
-    if (self.dialog_kind == .clipboard_ask) {
+    if (self.modal.phase == .clipboard_ask) {
         // Window close takes precedence over an open clipboard prompt.
         _ = kit.dialogInput(.dismiss);
-        self.dialog_kind = .none;
-        denyPendingClipboard(&self.pending_clipboard, &self.driver);
+        self.modal.phase = .none;
+        denyPendingClipboard(self.modal.takePendingClipboard(), &self.driver);
     }
     self.window.setShouldClose(false);
     // The body names the program that closing would end, and says
@@ -2164,41 +2096,18 @@ pub fn requestQuit(self: *App) void {
     };
     const program = if (running) self.foregroundProgram(&name_buf) else null;
     var body_buf: [alert_dialog.body_capacity]u8 = undefined;
-    if (kit.openDialog(.{
-        .media = KitOverlay.alertDialogMedia(self.config.window.alert_dialog.icon).codepoint(icons.none),
-        .title = "Close this window?",
-        .body = quitDialogBodyFor(running, program, &body_buf),
-        .actions = &quit_actions,
-        .focus = switch (self.config.window.alert_dialog.default_focus) {
-            .confirm => quit_close,
-            .cancel => quit_cancel,
-        },
-        // Leave null so live-reloaded `modal.backdrop_opacity` updates open dialogs.
-        .scrim_alpha = null,
-    })) {
-        self.dialog_kind = .quit;
+    if (kit.openDialog(Modal.quitDialogRequest(
+        self.config.window.alert_dialog.icon,
+        self.config.window.alert_dialog.default_focus,
+        running,
+        program,
+        &body_buf,
+    ))) {
+        self.modal.phase = .quit_confirm;
         self.showPointer();
         self.updatePointerShape(false);
     }
     self.applyEffects(.of(.redraw));
-}
-
-/// The quit prompt's buttons in the kit's dialog, and their indexes.
-const quit_actions = [_]alert_dialog.Action{
-    .{ .label = "Cancel", .role = .dismiss, .key_cap = "Esc" },
-    .{ .label = "Close window", .variant = .destructive },
-};
-const quit_cancel = 0;
-const quit_close = 1;
-
-/// The body of the quit dialog. `running` is whether a program other than
-/// the shell is in the foreground, and `program` its name, when that could
-/// be read. The result is a literal or lies in `buf`.
-fn quitDialogBodyFor(running: bool, program: ?[]const u8, buf: []u8) []const u8 {
-    if (!running) return "This will end the active shell session.";
-    const name = program orelse return "A program is still running. Closing this window will end it.";
-    return std.fmt.bufPrint(buf, "{s} is still running. Closing this window will end it.", .{name}) catch
-        "A program is still running. Closing this window will end it.";
 }
 
 /// The name of the program in the terminal's foreground, in `buf`, or
@@ -2211,59 +2120,20 @@ fn foregroundProgram(self: *const App, buf: []u8) ?[]const u8 {
     return name;
 }
 
-/// Which surface currently owns `KitOverlay.dialog`.
-const DialogKind = enum(u8) {
-    none,
-    quit,
-    clipboard_ask,
-};
-
 /// Applies an outcome of the kit's dialog across quit and clipboard prompts.
 fn applyDialogOutcome(self: *App, outcome: alert_dialog.Outcome) void {
     if (outcome == .quiet) return;
     self.applyEffects(.of(.redraw));
-    const prev_kind = self.dialog_kind;
-    switch (outcome) {
-        .quiet => unreachable,
-        .redraw => if (self.dialogTakesInput()) return,
-        .closed => {},
-        .chosen => {},
-    }
-    self.dialog_kind = .none;
-    switch (prev_kind) {
+    switch (self.modal.resolveDialogOutcome(outcome, self.dialogTakesInput())) {
         .none => {},
-        .quit => switch (outcome) {
-            .chosen => |action| {
-                if (action == quit_close) {
-                    self.confirmQuit();
-                    return;
-                }
-                self.maybeOpenClipboardDialog();
-            },
-            .redraw, .closed => self.maybeOpenClipboardDialog(),
-            .quiet => unreachable,
+        .confirm_quit => self.confirmQuit(),
+        .recheck_clipboard => self.maybeOpenClipboardDialog(),
+        .allow_clipboard => |pending| {
+            allowPendingClipboard(self.allocator, pending, self.modal.clipboard_buf, &self.window, &self.driver);
+            self.handleClipboard();
         },
-        .clipboard_ask => {
-            switch (outcome) {
-                .chosen => |action| {
-                    if (action == clipboard_allow_always) {
-                        self.clipboard_session.grant(self.pending_clipboard);
-                    }
-                    if (action == clipboard_allow_once or action == clipboard_allow_always) {
-                        allowPendingClipboard(
-                            self.allocator,
-                            &self.pending_clipboard,
-                            self.clipboard_buf,
-                            &self.window,
-                            &self.driver,
-                        );
-                    } else {
-                        denyPendingClipboard(&self.pending_clipboard, &self.driver);
-                    }
-                },
-                .redraw, .closed => denyPendingClipboard(&self.pending_clipboard, &self.driver),
-                .quiet => unreachable,
-            }
+        .deny_clipboard => |pending| {
+            denyPendingClipboard(pending, &self.driver);
             self.handleClipboard();
         },
     }
@@ -2282,8 +2152,8 @@ fn programRunning(self: *const App) bool {
 }
 
 /// Marks the quit prompt as confirmed and signals the window to close on the next event loop iteration.
-pub fn confirmQuit(self: *App) void {
-    self.quit_confirmed = true;
+fn confirmQuit(self: *App) void {
+    self.modal.confirmQuit();
     self.window.setShouldClose(true);
 }
 
@@ -2376,38 +2246,15 @@ fn handleLockScreenKey(self: *App, k: rex.input.Key, mods: rex.input.Modifiers) 
 
 fn handleDialogKey(self: *App, k: rex.input.Key, mods: rex.input.Modifiers) void {
     const kit = self.kit orelse {
-        if (self.dialog_kind == .quit) self.confirmQuit();
+        if (self.modal.phase == .quit_confirm) self.confirmQuit();
         return;
     };
-    const event: ?alert_dialog.Event = switch (self.dialog_kind) {
-        .none => null,
-        .quit => switch (k) {
-            .tab => .{ .focus = if (mods.shift) .previous else .next },
-            .left, .up => .{ .focus = .previous },
-            .right, .down => .{ .focus = .next },
-            .enter, .kp_enter, .space => .activate,
-            // Y, Q, N and Backspace are the quit prompt's own shortcuts.
-            .y, .q => .{ .take = quit_close },
-            .escape, .n, .backspace => .dismiss,
-            else => null,
-        },
-        // Do not bind bare letter keys to allow in clipboard prompts: an async
-        // OSC 52 can open while the user is typing.
-        .clipboard_ask => switch (k) {
-            .tab => .{ .focus = if (mods.shift) .previous else .next },
-            .left, .up => .{ .focus = .previous },
-            .right, .down => .{ .focus = .next },
-            .enter, .kp_enter, .space => .activate,
-            .escape => .dismiss,
-            else => null,
-        },
-    };
-    if (event) |ev| self.applyDialogOutcome(kit.dialogInput(ev));
+    if (self.modal.dialogKeyEvent(k, mods)) |ev| self.applyDialogOutcome(kit.dialogInput(ev));
 }
 
 fn onText(self: *App, codepoint: u21) void {
-    if (self.skip_next_char) {
-        self.skip_next_char = false;
+    if (self.modal.skip_next_char) {
+        self.modal.skip_next_char = false;
         return;
     }
     if (self.dialogTakesInput() or self.wellbeing_state.input_locked) return;
@@ -2445,10 +2292,10 @@ fn onKey(self: *App, event: PlatformEvents.KeyEvent) void {
     const key_mods = event.mods;
 
     if (self.routeKeyToUi(maybe_key, key_mods)) {
-        self.skip_next_char = true;
+        self.modal.skip_next_char = true;
         return;
     }
-    self.skip_next_char = false;
+    self.modal.skip_next_char = false;
 
     // A bare modifier keeps the selection, since it may start a
     // combination such as Ctrl+Shift+C.
@@ -2476,7 +2323,7 @@ fn onKey(self: *App, event: PlatformEvents.KeyEvent) void {
         // The key went out encoded, so its character must not follow
         // (Shift+letter under modifyOtherKeys 2). The next key event
         // clears the flag if no character comes.
-        self.skip_next_char = true;
+        self.modal.skip_next_char = true;
         const seq = if (latency_trace.enabled) self.latencyBeginSend() else {};
         self.driver.sendBytes(bytes) catch |err| {
             log.err("keyCallback: driver sendBytes failed: {}", .{err});
@@ -2500,171 +2347,14 @@ fn mouseCellPos(self: *App, xpos: f32, ypos: f32) struct { u16, u16 } {
     );
 }
 
-/// Per-window OSC 52 permissions granted via "Always Allow".
-const ClipboardSession = packed struct(u8) {
-    allow_write: bool = false,
-    allow_read: bool = false,
-    _pad: u6 = 0,
-
-    fn grant(self: *ClipboardSession, pending: PendingClipboard) void {
-        switch (pending) {
-            .none => {},
-            .write => self.allow_write = true,
-            .read => self.allow_read = true,
-        }
-    }
-};
-
-/// An OSC 52 request awaiting user confirmation under `ask`.
-/// For `.write`, the decoded payload sits in `App.clipboard_buf[0..len]`
-/// until resolved, so `handleClipboard` leaves the next terminal request
-/// untouched until this one completes.
-const PendingClipboard = union(enum) {
-    none,
-    write: struct {
-        targets: rex.terminal.term.Clipboard.Targets,
-        len: u32,
-    },
-    read: struct {
-        targets: rex.terminal.term.Clipboard.Targets,
-        control_format: rex.terminal.term.ControlFormat,
-    },
-};
-
-const clipboard_actions = [_]alert_dialog.Action{
-    .{ .label = "Allow Once" },
-    .{ .label = "Always Allow", .variant = .primary },
-    .{ .label = "Deny", .role = .dismiss, .variant = .destructive },
-};
-const clipboard_allow_once = 0;
-const clipboard_allow_always = 1;
-const clipboard_deny = 2;
-
-/// What App does with an OSC 52 request (ADR 0006).
-const ClipboardAction = union(enum) {
-    ignore,
-    /// Set these selections to the write's data.
-    set: rex.terminal.term.Clipboard.Targets,
-    /// Prompt before setting these selections.
-    ask_write: rex.terminal.term.Clipboard.Targets,
-    /// Reply with the content of the first of these selections that has
-    /// text: CLIPBOARD, then PRIMARY.
-    reply_selection: rex.terminal.term.Clipboard.Targets,
-    /// Prompt before reading these selections.
-    ask_read: rex.terminal.term.Clipboard.Targets,
-    /// Reply with no data, so a waiting program (Neovim waits up to 10 s)
-    /// doesn't hang on a refused read.
-    reply_empty,
-};
-
-fn effectiveClipboardPolicy(policy: Config.Clipboard, session: ClipboardSession) Config.Clipboard {
-    return .{
-        .osc52_write = if (policy.osc52_write == .ask and session.allow_write) .allow else policy.osc52_write,
-        .osc52_read = if (policy.osc52_read == .ask and session.allow_read) .allow else policy.osc52_read,
-    };
-}
-
-fn clipboardAction(policy: Config.Clipboard, request: rex.driver.ClipboardRequest) ClipboardAction {
-    return switch (request) {
-        .write => |w| switch (policy.osc52_write) {
-            .allow => .{ .set = w.targets },
-            .ask => .{ .ask_write = w.targets },
-            .deny => .ignore,
-        },
-        .read => |r| switch (policy.osc52_read) {
-            .allow => .{ .reply_selection = r.targets },
-            .ask => .{ .ask_read = r.targets },
-            .deny => .reply_empty,
-        },
-    };
-}
-
-fn clipboardAskBodyFor(pending: PendingClipboard, program: ?[]const u8, buf: []u8) []const u8 {
-    switch (pending) {
-        .none => return "",
-        .read => {
-            if (program) |name| {
-                return std.fmt.bufPrint(buf, "{s} is asking to read your clipboard via OSC 52.", .{name}) catch
-                    "A program is asking to read your clipboard via OSC 52.";
-            }
-            return "A program in this terminal is asking to read your clipboard via OSC 52.";
-        },
-        .write => |w| {
-            if (w.len == 0) {
-                if (program) |name| {
-                    return std.fmt.bufPrint(buf, "{s} is asking to clear your clipboard via OSC 52.", .{name}) catch
-                        "A program is asking to clear your clipboard via OSC 52.";
-                }
-                return "A program in this terminal is asking to clear your clipboard via OSC 52.";
-            }
-            const unit = if (w.len == 1) "byte" else "bytes";
-            if (program) |name| {
-                return std.fmt.bufPrint(buf, "{s} is asking to copy {d} {s} to your clipboard via OSC 52.", .{ name, w.len, unit }) catch
-                    "A program is asking to write to your clipboard via OSC 52.";
-            }
-            return std.fmt.bufPrint(buf, "A program in this terminal is asking to copy {d} {s} to your clipboard via OSC 52.", .{ w.len, unit }) catch
-                "A program in this terminal is asking to write to your clipboard via OSC 52.";
-        },
-    }
-}
-
-fn clipboardAskDialogRequest(
-    pending: PendingClipboard,
-    icon: @import("config/overlay.zig").AlertDialog.Icon,
-    program: ?[]const u8,
-    body_buf: []u8,
-) alert_dialog.Request {
-    const title = switch (pending) {
-        .read => "Allow clipboard read?",
-        .write, .none => "Allow clipboard write?",
-    };
-    const fallback_icon: u21 = switch (pending) {
-        .read => icons.alert_triangle,
-        .write, .none => icons.info,
-    };
-    return .{
-        .media = KitOverlay.alertDialogMedia(icon).codepoint(fallback_icon),
-        .title = title,
-        .body = clipboardAskBodyFor(pending, program, body_buf),
-        .actions = &clipboard_actions,
-        // Always focus Deny so stray terminal input cannot accidentally
-        // grant clipboard access if an OSC 52 arrives while typing.
-        .focus = clipboard_deny,
-        .scrim_alpha = null,
-    };
-}
-
-const base64_encoder = std.base64.standard.Encoder;
-
-/// Length of an OSC 52 read reply carrying `text_len` bytes.
-fn readReplyLen(format: rex.terminal.term.ControlFormat, text_len: usize) usize {
-    const term_ns = rex.terminal.term;
-    return term_ns.seqIntroducer(.osc, format).len + "52;c;".len +
-        base64_encoder.calcSize(text_len) + term_ns.seqIntroducer(.st, format).len;
-}
-
-/// Writes `OSC 52 ; selection ; base64(text) ST` into `dest`, which holds
-/// exactly `readReplyLen(format, text.len)` bytes. Empty text is the empty
-/// reply.
-fn writeReadReply(dest: []u8, format: rex.terminal.term.ControlFormat, selection: u8, text: []const u8) []const u8 {
-    std.debug.assert(dest.len == readReplyLen(format, text.len));
-    const term_ns = rex.terminal.term;
-    var w: std.Io.Writer = .fixed(dest);
-    w.print("{s}52;{c};", .{ term_ns.seqIntroducer(.osc, format), selection }) catch unreachable; // sized above
-    const encoded = base64_encoder.encode(dest[w.end..][0..base64_encoder.calcSize(text.len)], text);
-    w.end += encoded.len;
-    w.writeAll(term_ns.seqIntroducer(.st, format)) catch unreachable;
-    return w.buffered();
-}
-
 /// Applies or answers the pending OSC 52 request.
 fn handleClipboard(self: *App) void {
-    if (self.pending_clipboard != .none) return;
-    const request = self.driver.takeClipboard(self.clipboard_buf[0..terminal_option.max_clipboard_bytes]) orelse return;
-    const policy = effectiveClipboardPolicy(self.config.clipboard, self.clipboard_session);
-    switch (clipboardAction(policy, request)) {
+    if (self.modal.pending_clipboard != .none) return;
+    const request = self.driver.takeClipboard(self.modal.clipboardPayloadBuf()) orelse return;
+    const policy = Modal.effectiveClipboardPolicy(self.config.clipboard, self.modal.clipboard_session);
+    switch (Modal.clipboardAction(policy, request)) {
         .ignore => log.debug("OSC 52: ignored {t}", .{request}),
-        .set => |targets| applyClipboardWrite(targets, request.write.data, &self.window, self.clipboard_buf),
+        .set => |targets| applyClipboardWrite(targets, request.write.data, &self.window, self.modal.clipboard_buf),
         .reply_selection => |targets| applyClipboardRead(self.allocator, targets, request.read.control_format, &self.window, &self.driver),
         .reply_empty => {
             const read = request.read;
@@ -2676,13 +2366,13 @@ fn handleClipboard(self: *App) void {
                 log.warn("OSC 52: ignored a {d}-byte write that contains a NUL byte", .{request.write.data.len});
                 return;
             }
-            self.pending_clipboard = .{
+            self.modal.pending_clipboard = .{
                 .write = .{ .targets = targets, .len = @intCast(request.write.data.len) },
             };
             self.maybeOpenClipboardDialog();
         },
         .ask_read => |targets| {
-            self.pending_clipboard = .{
+            self.modal.pending_clipboard = .{
                 .read = .{ .targets = targets, .control_format = request.read.control_format },
             };
             self.maybeOpenClipboardDialog();
@@ -2691,23 +2381,22 @@ fn handleClipboard(self: *App) void {
 }
 
 fn maybeOpenClipboardDialog(self: *App) void {
-    if (self.pending_clipboard == .none) return;
-    if (self.dialog_kind != .none or self.wellbeing_state.input_locked or !self.window_focused) return;
+    if (!self.modal.canOpenClipboardDialog(self.window_focused, self.wellbeing_state.input_locked)) return;
     const kit = self.kit orelse {
-        denyPendingClipboard(&self.pending_clipboard, &self.driver);
+        denyPendingClipboard(self.modal.takePendingClipboard(), &self.driver);
         return;
     };
     var name_buf: [32]u8 = undefined;
     const program = self.foregroundProgram(&name_buf);
     var body_buf: [alert_dialog.body_capacity]u8 = undefined;
-    const req = clipboardAskDialogRequest(
-        self.pending_clipboard,
+    const req = Modal.clipboardAskDialogRequest(
+        self.modal.pending_clipboard,
         self.config.window.alert_dialog.icon,
         program,
         &body_buf,
     );
     if (kit.openDialog(req)) {
-        self.dialog_kind = .clipboard_ask;
+        self.modal.phase = .clipboard_ask;
         self.showPointer();
         self.updatePointerShape(false);
         self.applyEffects(.of(.redraw));
@@ -2716,13 +2405,11 @@ fn maybeOpenClipboardDialog(self: *App) void {
 
 fn allowPendingClipboard(
     gpa: std.mem.Allocator,
-    pending: *PendingClipboard,
-    buf: *[terminal_option.max_clipboard_bytes + 1]u8,
+    req: Modal.PendingClipboard,
+    buf: *[Modal.max_clipboard_bytes + 1]u8,
     window: *Window,
     driver: *Driver,
 ) void {
-    const req = pending.*;
-    pending.* = .none;
     switch (req) {
         .none => {},
         .write => |w| applyClipboardWrite(w.targets, buf[0..w.len], window, buf),
@@ -2730,9 +2417,7 @@ fn allowPendingClipboard(
     }
 }
 
-fn denyPendingClipboard(pending: *PendingClipboard, driver: *Driver) void {
-    const req = pending.*;
-    pending.* = .none;
+fn denyPendingClipboard(req: Modal.PendingClipboard, driver: *Driver) void {
     switch (req) {
         .none => {},
         .write => log.debug("OSC 52: user denied write", .{}),
@@ -2741,30 +2426,21 @@ fn denyPendingClipboard(pending: *PendingClipboard, driver: *Driver) void {
 }
 
 fn reconcilePendingClipboard(self: *App) void {
-    if (self.pending_clipboard == .none) return;
-    const eff = effectiveClipboardPolicy(self.config.clipboard, self.clipboard_session);
-    const direction_policy = switch (self.pending_clipboard) {
-        .none => return,
-        .write => eff.osc52_write,
-        .read => eff.osc52_read,
-    };
-    switch (direction_policy) {
-        .ask => {},
-        .allow => {
-            if (self.dialog_kind == .clipboard_ask) {
+    switch (self.modal.reconcilePendingClipboard(self.config.clipboard)) {
+        .none => {},
+        .allow => |res| {
+            if (res.dismiss_dialog) {
                 if (self.kit) |kit| _ = kit.dialogInput(.dismiss);
-                self.dialog_kind = .none;
             }
-            allowPendingClipboard(self.allocator, &self.pending_clipboard, self.clipboard_buf, &self.window, &self.driver);
+            allowPendingClipboard(self.allocator, res.pending, self.modal.clipboard_buf, &self.window, &self.driver);
             self.applyEffects(.of(.redraw));
             self.handleClipboard();
         },
-        .deny => {
-            if (self.dialog_kind == .clipboard_ask) {
+        .deny => |res| {
+            if (res.dismiss_dialog) {
                 if (self.kit) |kit| _ = kit.dialogInput(.dismiss);
-                self.dialog_kind = .none;
             }
-            denyPendingClipboard(&self.pending_clipboard, &self.driver);
+            denyPendingClipboard(res.pending, &self.driver);
             self.applyEffects(.of(.redraw));
             self.handleClipboard();
         },
@@ -2775,7 +2451,7 @@ fn applyClipboardWrite(
     targets: rex.terminal.term.Clipboard.Targets,
     data: []const u8,
     window: *Window,
-    buf: *[terminal_option.max_clipboard_bytes + 1]u8,
+    buf: *[Modal.max_clipboard_bytes + 1]u8,
 ) void {
     // GLFW takes a NUL-terminated string: refuse rather than cut.
     if (std.mem.indexOfScalar(u8, data, 0) != null) {
@@ -2803,16 +2479,16 @@ fn applyClipboardRead(
         text = window.getPrimarySelection();
     }
     const content = text orelse "";
-    if (content.len > terminal_option.max_clipboard_bytes) {
-        log.warn("OSC 52: the selection ({d} bytes) is over the {d}-byte limit; sent an empty reply", .{ content.len, terminal_option.max_clipboard_bytes });
+    if (content.len > Modal.max_clipboard_bytes) {
+        log.warn("OSC 52: the selection ({d} bytes) is over the {d}-byte limit; sent an empty reply", .{ content.len, Modal.max_clipboard_bytes });
         return sendEmptyReply(driver, format, selection);
     }
-    const reply = gpa.alloc(u8, readReplyLen(format, content.len)) catch {
+    const reply = gpa.alloc(u8, Modal.readReplyLen(format, content.len)) catch {
         log.err("OSC 52: out of memory for a {d}-byte reply; sent an empty reply", .{content.len});
         return sendEmptyReply(driver, format, selection);
     };
     defer gpa.free(reply);
-    driver.sendReply(writeReadReply(reply, format, selection, content)) catch |err|
+    driver.sendReply(Modal.writeReadReply(reply, format, selection, content)) catch |err|
         log.err("OSC 52: cannot send the reply: {}", .{err});
 }
 
@@ -2824,9 +2500,9 @@ fn serveClipboard(
     request: rex.driver.ClipboardRequest,
     window: *Window,
     driver: *Driver,
-    buf: *[terminal_option.max_clipboard_bytes + 1]u8,
+    buf: *[Modal.max_clipboard_bytes + 1]u8,
 ) void {
-    switch (clipboardAction(policy, request)) {
+    switch (Modal.clipboardAction(policy, request)) {
         .ignore, .ask_write => log.debug("OSC 52: ignored {t}", .{request}),
         .set => |targets| applyClipboardWrite(targets, request.write.data, window, buf),
         .reply_selection => |targets| applyClipboardRead(gpa, targets, request.read.control_format, window, driver),
@@ -2839,7 +2515,7 @@ fn serveClipboard(
 
 fn sendEmptyReply(driver: *Driver, format: rex.terminal.term.ControlFormat, selection: u8) void {
     var buf: [16]u8 = undefined;
-    const reply = writeReadReply(buf[0..readReplyLen(format, 0)], format, selection, "");
+    const reply = Modal.writeReadReply(buf[0..Modal.readReplyLen(format, 0)], format, selection, "");
     driver.sendBytes(reply) catch |err| log.err("OSC 52: cannot send the empty reply: {}", .{err});
 }
 
@@ -3350,70 +3026,6 @@ fn onClose(self: *App) void {
     self.requestQuit();
 }
 
-test "clipboardAction: writes and reads follow the policy" {
-    const write: rex.driver.ClipboardRequest = .{ .write = .{ .targets = .{ .clipboard = true }, .data = "hi" } };
-    const primary: rex.driver.ClipboardRequest = .{ .write = .{ .targets = .{ .primary = true }, .data = "hi" } };
-    const both: rex.driver.ClipboardRequest = .{ .write = .{ .targets = .{ .clipboard = true, .primary = true }, .data = "" } };
-    const read: rex.driver.ClipboardRequest = .{ .read = .{ .targets = .{ .clipboard = true }, .control_format = .s7c1t } };
-    const allow_all: Config.Clipboard = .{ .osc52_write = .allow, .osc52_read = .allow };
-    const deny_all: Config.Clipboard = .{ .osc52_write = .deny, .osc52_read = .deny };
-    const ask_all: Config.Clipboard = .{ .osc52_write = .ask, .osc52_read = .ask };
-    try std.testing.expectEqual(ClipboardAction{ .set = .{ .clipboard = true } }, clipboardAction(allow_all, write));
-    try std.testing.expectEqual(ClipboardAction{ .set = .{ .primary = true } }, clipboardAction(allow_all, primary));
-    try std.testing.expectEqual(ClipboardAction{ .set = .{ .clipboard = true, .primary = true } }, clipboardAction(allow_all, both));
-    try std.testing.expectEqual(ClipboardAction.ignore, clipboardAction(deny_all, write));
-    try std.testing.expectEqual(ClipboardAction{ .ask_write = .{ .clipboard = true } }, clipboardAction(ask_all, write));
-    try std.testing.expectEqual(ClipboardAction{ .reply_selection = .{ .clipboard = true } }, clipboardAction(allow_all, read));
-    try std.testing.expectEqual(ClipboardAction.reply_empty, clipboardAction(deny_all, read));
-    try std.testing.expectEqual(ClipboardAction.reply_empty, clipboardAction(.{}, read)); // the default
-    try std.testing.expectEqual(ClipboardAction{ .ask_read = .{ .clipboard = true } }, clipboardAction(ask_all, read));
-
-    // Per-window session permission promotes `.ask` -> `.allow` per direction,
-    // without overriding explicit `.deny`.
-    const session_read: ClipboardSession = .{ .allow_read = true };
-    try std.testing.expectEqual(
-        Config.Clipboard{ .osc52_write = .ask, .osc52_read = .allow },
-        effectiveClipboardPolicy(ask_all, session_read),
-    );
-    try std.testing.expectEqual(
-        Config.Clipboard{ .osc52_write = .deny, .osc52_read = .deny },
-        effectiveClipboardPolicy(deny_all, .{ .allow_write = true, .allow_read = true }),
-    );
-}
-
-test "clipboard ask dialog: copy, focus safety, and icons" {
-    const testing = std.testing;
-    var buf: [alert_dialog.body_capacity]u8 = undefined;
-
-    const read_req: PendingClipboard = .{ .read = .{ .targets = .{ .clipboard = true }, .control_format = .s7c1t } };
-    try testing.expectEqualStrings(
-        "nvim is asking to read your clipboard via OSC 52.",
-        clipboardAskBodyFor(read_req, "nvim", &buf),
-    );
-    try testing.expectEqualStrings(
-        "A program in this terminal is asking to read your clipboard via OSC 52.",
-        clipboardAskBodyFor(read_req, null, &buf),
-    );
-
-    const clear_req: PendingClipboard = .{ .write = .{ .targets = .{ .clipboard = true }, .len = 0 } };
-    try testing.expectEqualStrings(
-        "tmux is asking to clear your clipboard via OSC 52.",
-        clipboardAskBodyFor(clear_req, "tmux", &buf),
-    );
-
-    const write_one: PendingClipboard = .{ .write = .{ .targets = .{ .clipboard = true }, .len = 1 } };
-    try testing.expectEqualStrings(
-        "A program in this terminal is asking to copy 1 byte to your clipboard via OSC 52.",
-        clipboardAskBodyFor(write_one, null, &buf),
-    );
-
-    const req = clipboardAskDialogRequest(read_req, .warning, "nvim", &buf);
-    try testing.expectEqualStrings("Allow clipboard read?", req.title);
-    try testing.expectEqual(icons.alert_triangle, req.media);
-    try testing.expectEqual(@as(u8, clipboard_deny), req.focus);
-    try testing.expectEqual(@as(usize, 3), req.actions.len);
-}
-
 test "OSC 52 ask: Deny replies empty while Allow Once and Always Allow answer or set clipboard" {
     const testing = std.testing;
     var rig: ClipboardRig = try .init();
@@ -3432,30 +3044,30 @@ test "OSC 52 ask: Deny replies empty while Allow Once and Always Allow answer or
 
     // 1. Read under ask -> Deny / Esc returns empty reply immediately.
     const read_1 = try rig.program("\x1b]52;c;?\x07");
-    var pending: PendingClipboard = .{
+    var pending: Modal.PendingClipboard = .{
         .read = .{ .targets = read_1.read.targets, .control_format = read_1.read.control_format },
     };
-    try testing.expect(kit.openDialog(clipboardAskDialogRequest(pending, .warning, null, &body_buf)));
-    try testing.expectEqual(@as(u8, clipboard_deny), kit.dialog.focus);
+    try testing.expect(kit.openDialog(Modal.clipboardAskDialogRequest(pending, .warning, null, &body_buf)));
+    try testing.expectEqual(Modal.clipboard_deny, kit.dialog.focus);
     try testing.expectEqual(alert_dialog.Outcome.redraw, kit.dialogInput(.dismiss));
     try testing.expect(!kit.dialogTakesInput());
-    denyPendingClipboard(&pending, &rig.driver);
-    try testing.expectEqual(PendingClipboard.none, pending);
+    denyPendingClipboard(pending, &rig.driver);
+    pending = .none;
     try testing.expectEqualStrings("\x1b]52;c;\x1b\\", try rig.reply(&out, "\x1b]52;c;\x1b\\".len));
 
     // Finish closing the fading dialog before opening the next one cleanly.
     _ = kit.tick(500);
 
     // 2. Read under ask -> Allow Once replies with clipboard content without granting session.
-    var session: ClipboardSession = .{};
+    var session: Modal.ClipboardSession = .empty;
     const read_2 = try rig.program("\x1b]52;c;?\x07");
     pending = .{ .read = .{ .targets = read_2.read.targets, .control_format = read_2.read.control_format } };
-    try testing.expect(kit.openDialog(clipboardAskDialogRequest(pending, .warning, "nvim", &body_buf)));
+    try testing.expect(kit.openDialog(Modal.clipboardAskDialogRequest(pending, .warning, "nvim", &body_buf)));
     try testing.expectEqual(
-        alert_dialog.Outcome{ .chosen = clipboard_allow_once },
-        kit.dialogInput(.{ .take = clipboard_allow_once }),
+        alert_dialog.Outcome{ .chosen = Modal.clipboard_allow_once },
+        kit.dialogInput(.{ .take = Modal.clipboard_allow_once }),
     );
-    allowPendingClipboard(testing.allocator, &pending, rig.buf, &rig.window, &rig.driver);
+    allowPendingClipboard(testing.allocator, pending, rig.buf, &rig.window, &rig.driver);
     try testing.expect(!session.allow_read);
     const want_reply = "\x1b]52;c;c2VjcmV0\x1b\\"; // base64("secret")
     try testing.expectEqualStrings(want_reply, try rig.reply(&out, want_reply.len));
@@ -3463,13 +3075,13 @@ test "OSC 52 ask: Deny replies empty while Allow Once and Always Allow answer or
     // 3. Read under ask -> Always Allow grants session permission for future reads.
     const read_3 = try rig.program("\x1b]52;c;?\x07");
     pending = .{ .read = .{ .targets = read_3.read.targets, .control_format = read_3.read.control_format } };
-    try testing.expect(kit.openDialog(clipboardAskDialogRequest(pending, .warning, "nvim", &body_buf)));
+    try testing.expect(kit.openDialog(Modal.clipboardAskDialogRequest(pending, .warning, "nvim", &body_buf)));
     try testing.expectEqual(
-        alert_dialog.Outcome{ .chosen = clipboard_allow_always },
-        kit.dialogInput(.{ .take = clipboard_allow_always }),
+        alert_dialog.Outcome{ .chosen = Modal.clipboard_allow_always },
+        kit.dialogInput(.{ .take = Modal.clipboard_allow_always }),
     );
     session.grant(pending);
-    allowPendingClipboard(testing.allocator, &pending, rig.buf, &rig.window, &rig.driver);
+    allowPendingClipboard(testing.allocator, pending, rig.buf, &rig.window, &rig.driver);
     try testing.expect(session.allow_read);
     try testing.expect(!session.allow_write);
     try testing.expectEqualStrings(want_reply, try rig.reply(&out, want_reply.len));
@@ -3477,28 +3089,21 @@ test "OSC 52 ask: Deny replies empty while Allow Once and Always Allow answer or
     // 4. Write under ask -> Deny keeps clipboard; Allow Once writes staged payload.
     const write_deny = try rig.program("\x1b]52;c;bm9wZQ==\x07"); // "nope"
     pending = .{ .write = .{ .targets = write_deny.write.targets, .len = @intCast(write_deny.write.data.len) } };
-    try testing.expect(kit.openDialog(clipboardAskDialogRequest(pending, .info, null, &body_buf)));
+    try testing.expect(kit.openDialog(Modal.clipboardAskDialogRequest(pending, .info, null, &body_buf)));
     try testing.expectEqual(alert_dialog.Outcome.redraw, kit.dialogInput(.dismiss));
-    denyPendingClipboard(&pending, &rig.driver);
+    denyPendingClipboard(pending, &rig.driver);
     try testing.expectEqualStrings("secret", rig.window.getClipboard().?);
 
     _ = kit.tick(500);
     const write_ok = try rig.program("\x1b]52;c;b2s=\x07"); // "ok"
     pending = .{ .write = .{ .targets = write_ok.write.targets, .len = @intCast(write_ok.write.data.len) } };
-    try testing.expect(kit.openDialog(clipboardAskDialogRequest(pending, .info, null, &body_buf)));
+    try testing.expect(kit.openDialog(Modal.clipboardAskDialogRequest(pending, .info, null, &body_buf)));
     try testing.expectEqual(
-        alert_dialog.Outcome{ .chosen = clipboard_allow_once },
-        kit.dialogInput(.{ .take = clipboard_allow_once }),
+        alert_dialog.Outcome{ .chosen = Modal.clipboard_allow_once },
+        kit.dialogInput(.{ .take = Modal.clipboard_allow_once }),
     );
-    allowPendingClipboard(testing.allocator, &pending, rig.buf, &rig.window, &rig.driver);
+    allowPendingClipboard(testing.allocator, pending, rig.buf, &rig.window, &rig.driver);
     try testing.expectEqualStrings("ok", rig.window.getClipboard().?);
-}
-
-test "writeReadReply: exact bytes in 7-bit and 8-bit form, empty and not" {
-    var buf: [64]u8 = undefined;
-    try std.testing.expectEqualStrings("\x1b]52;c;aGVsbG8=\x1b\\", writeReadReply(buf[0..readReplyLen(.s7c1t, 5)], .s7c1t, 'c', "hello"));
-    try std.testing.expectEqualStrings("\x9d52;p;aGk=\x9c", writeReadReply(buf[0..readReplyLen(.s8c1t, 2)], .s8c1t, 'p', "hi"));
-    try std.testing.expectEqualStrings("\x1b]52;c;\x1b\\", writeReadReply(buf[0..readReplyLen(.s7c1t, 0)], .s7c1t, 'c', ""));
 }
 
 /// Readies the shared GL context used by display tests. A platform value is
@@ -3597,6 +3202,7 @@ const clipboard_texts = [_][]const u8{
 };
 
 test "OSC 52 copy: the program's text reaches CLIPBOARD and PRIMARY unchanged" {
+    const base64_encoder = std.base64.standard.Encoder;
     var rig: ClipboardRig = try .init();
     defer rig.deinit();
     if (rig.platform.choice.system != .x11) return error.SkipZigTest;
@@ -3628,6 +3234,7 @@ test "OSC 52 copy: the program's text reaches CLIPBOARD and PRIMARY unchanged" {
 }
 
 test "OSC 52 paste: the reply carries the selection's text unchanged" {
+    const base64_encoder = std.base64.standard.Encoder;
     var rig: ClipboardRig = try .init();
     defer rig.deinit();
     if (rig.platform.choice.system != .x11) return error.SkipZigTest;
@@ -3644,7 +3251,7 @@ test "OSC 52 paste: the reply carries the selection's text unchanged" {
         const query = if (selection == 'c') "\x1b]52;c;?\x07" else "\x1b]52;p;?\x07";
         serveClipboard(std.testing.allocator, allow, try rig.program(query), &rig.window, &rig.driver, rig.buf);
 
-        const want_len = readReplyLen(.s7c1t, text.len);
+        const want_len = Modal.readReplyLen(.s7c1t, text.len);
         const reply = try rig.reply(&out, want_len);
         try std.testing.expectEqual(want_len, reply.len);
         const head = if (selection == 'c') "\x1b]52;c;" else "\x1b]52;p;";
@@ -3659,7 +3266,7 @@ test "OSC 52 paste: the reply carries the selection's text unchanged" {
     // Refused reads get the empty reply, whatever is in the clipboard.
     rig.window.setClipboard("secret");
     serveClipboard(std.testing.allocator, .{}, try rig.program("\x1b]52;c;?\x07"), &rig.window, &rig.driver, rig.buf);
-    try std.testing.expectEqualStrings("\x1b]52;c;\x1b\\", try rig.reply(&out, readReplyLen(.s7c1t, 0)));
+    try std.testing.expectEqualStrings("\x1b]52;c;\x1b\\", try rig.reply(&out, Modal.readReplyLen(.s7c1t, 0)));
 }
 
 test "windowTitle: configured text wins, then the program's title, then the default" {
@@ -3711,120 +3318,6 @@ test "Driver: single and threaded polymorphic dispatch" {
     try testing.expect(!driver_s.hasNewFrame());
     try testing.expect(!driver_m.hasNewFrame());
     _ = driver_m.getFrame();
-}
-
-test "ScrollAccumulator: smooth line accumulation and direction reversal" {
-    const testing = std.testing;
-
-    var accum_y: f64 = 0;
-    const wheel_lines: u32 = 3;
-
-    // Fractional tick 1: +0.25 notch on a smooth wheel
-    var y_offset: f64 = 0.25;
-    if ((accum_y > 0 and y_offset < 0) or (accum_y < 0 and y_offset > 0)) {
-        accum_y = 0;
-    }
-    accum_y += y_offset * @as(f64, @floatFromInt(wheel_lines));
-    var steps: i32 = @intFromFloat(accum_y);
-    try testing.expectEqual(@as(i32, 0), steps);
-    try testing.expectApproxEqAbs(@as(f64, 0.75), accum_y, 0.0001);
-
-    // Fractional tick 2: +0.25 notch (total 1.5 lines) -> should flush 1 line
-    y_offset = 0.25;
-    if ((accum_y > 0 and y_offset < 0) or (accum_y < 0 and y_offset > 0)) {
-        accum_y = 0;
-    }
-    accum_y += y_offset * @as(f64, @floatFromInt(wheel_lines));
-    steps = @intFromFloat(accum_y);
-    try testing.expectEqual(@as(i32, 1), steps);
-    accum_y -= @floatFromInt(steps);
-    try testing.expectApproxEqAbs(@as(f64, 0.5), accum_y, 0.0001);
-
-    // Reversal: scroll down -0.2 notch -> opposite fractional remainder (+0.5) must reset to 0
-    y_offset = -0.2;
-    if ((accum_y > 0 and y_offset < 0) or (accum_y < 0 and y_offset > 0)) {
-        accum_y = 0;
-    }
-    try testing.expectEqual(@as(f64, 0), accum_y);
-    accum_y += y_offset * @as(f64, @floatFromInt(wheel_lines));
-    try testing.expectApproxEqAbs(@as(f64, -0.6), accum_y, 0.0001);
-}
-
-test "quit dialog copy: the running program, or the idle ask" {
-    const testing = std.testing;
-    var buf: [alert_dialog.body_capacity]u8 = undefined;
-    try testing.expectEqualStrings("This will end the active shell session.", quitDialogBodyFor(false, null, &buf));
-    try testing.expectEqualStrings("A program is still running. Closing this window will end it.", quitDialogBodyFor(true, null, &buf));
-    try testing.expectEqualStrings(
-        "nvim is still running. Closing this window will end it.",
-        quitDialogBodyFor(true, "nvim", &buf),
-    );
-}
-
-test "PendingAlert copies title and description into fixed buffers" {
-    const testing = std.testing;
-    const alert = PendingAlert.init(.warn, "Config warning (line 2, col 1)", "unknown key");
-    const req = alert.request();
-    try testing.expectEqual(kit_alert.Kind.warn, req.kind);
-    try testing.expectEqualStrings("Config warning (line 2, col 1)", req.title);
-    try testing.expectEqualStrings("unknown key", req.description);
-}
-
-test "App: routeKeyToUi unified dispatcher consumes modal keys and suppresses text leakage" {
-    const testing = std.testing;
-
-    // Simulate modal close with 'q': routeKeyToUi handles the key and returns true.
-    // The caller in keyCb automatically sets skip_next_char = true without the modal handler
-    // needing to manage any low-level GLFW callback suppression state.
-    var quit_confirm_open = true;
-    var skip_next_char = false;
-
-    // Simulated routeKeyToUi
-    const key_consumed = blk: {
-        if (quit_confirm_open) {
-            quit_confirm_open = false; // Dismissed by Escape
-            break :blk true;
-        }
-        break :blk false;
-    };
-
-    if (key_consumed) {
-        skip_next_char = true;
-    }
-
-    try testing.expect(key_consumed);
-    try testing.expect(skip_next_char);
-    try testing.expect(!quit_confirm_open);
-
-    // In charCb: character callback is suppressed and skip flag consumed
-    var char_sent = false;
-    if (skip_next_char) {
-        skip_next_char = false;
-    } else if (!quit_confirm_open) {
-        char_sent = true;
-    }
-    try testing.expect(!char_sent);
-    try testing.expect(!skip_next_char);
-
-    // Subsequent normal typing is unconsumed and reaches the terminal
-    const normal_key_consumed = blk: {
-        if (quit_confirm_open) {
-            break :blk true;
-        }
-        break :blk false;
-    };
-    if (normal_key_consumed) {
-        skip_next_char = true;
-    } else {
-        skip_next_char = false;
-    }
-
-    if (skip_next_char) {
-        skip_next_char = false;
-    } else if (!quit_confirm_open) {
-        char_sent = true;
-    }
-    try testing.expect(char_sent);
 }
 
 test "App: a config reload starts from the defaults, in its own arena" {
@@ -3945,7 +3438,7 @@ test "focus gating: unfocused window skips toasts and defers banners until focus
     try testing.expect(!pushFocusedToast(kit, false, toast_cfg, "Configuration", "Configuration reloaded", .info));
     try testing.expectEqual(@as(usize, 0), kit.toasts.len);
 
-    var pending: ?PendingAlert = null;
+    var pending: ?Modal.PendingAlert = null;
     try testing.expect(!pushOrDeferBanner(kit, false, true, &pending, .err, "Config error", "bad key"));
     try testing.expect(!kit.alertShown());
     try testing.expect(pending != null);
@@ -3953,7 +3446,7 @@ test "focus gating: unfocused window skips toasts and defers banners until focus
     // Gaining focus surfaces the deferred banner once and clears `pending`.
     try testing.expect(flushDeferredBanner(kit, true, true, &pending));
     try testing.expect(kit.alertShown());
-    try testing.expectEqual(@as(?PendingAlert, null), pending);
+    try testing.expectEqual(@as(?Modal.PendingAlert, null), pending);
     try testing.expect(!flushDeferredBanner(kit, true, true, &pending));
 
     // While focused, both toasts and banners show immediately.
@@ -3964,5 +3457,5 @@ test "focus gating: unfocused window skips toasts and defers banners until focus
     try testing.expect(!pushOrDeferBanner(kit, false, true, &pending, .warn, "Config warning", "deprecated"));
     try testing.expect(pending != null);
     try testing.expect(!pushOrDeferBanner(kit, false, false, &pending, .warn, "Config warning", "deprecated"));
-    try testing.expectEqual(@as(?PendingAlert, null), pending);
+    try testing.expectEqual(@as(?Modal.PendingAlert, null), pending);
 }
