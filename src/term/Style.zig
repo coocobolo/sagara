@@ -321,7 +321,12 @@ pub const Table = struct {
     }
 
     fn slotOf(style: Style) usize {
-        const h = std.hash.Wyhash.hash(0, std.mem.asBytes(&style));
+        // 12-byte fixed key (3x u32): direct 64-bit mix avoids Wyhash's
+        // variable-length framing on every SGR intern.
+        const a: u64 = (@as(u64, style.fg) << 32) | style.bg;
+        const b: u64 = style.underline;
+        var h: u64 = (a ^ (b *% 0x9E37_79B9_7F4A_7C15)) *% 0xBF58_476D_1CE4_E5B9;
+        h ^= h >> 31;
         return @intCast(h & (index_len - 1));
     }
 };

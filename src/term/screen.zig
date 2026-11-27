@@ -741,7 +741,12 @@ pub fn Screen(comptime option: Option) type {
             // with `bench-term`, ADR 0005). `id` is stored before the
             // second intern, so a sweep in it keeps the new ID.
             attr.id = if (attr.colors.isDefault()) Style.Table.default_id else self.internStyle(attr.colors);
-            attr.blank_id = if (attr.colors.bg == Style.default_key) Style.Table.default_id else self.internStyle(.{ .bg = attr.colors.bg });
+            attr.blank_id = if (attr.colors.bg == Style.default_key)
+                Style.Table.default_id
+            else if (attr.colors.fg == Style.default_key and attr.colors.underline == Style.default_key)
+                attr.id
+            else
+                self.internStyle(.{ .bg = attr.colors.bg });
         }
 
         /// The background-only style of `id`, for a blank written next to

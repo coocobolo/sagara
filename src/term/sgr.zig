@@ -127,10 +127,16 @@ pub fn parse(comptime option: Option, term: *Terminal(option), params: []const P
     }
 
     // Same colors as before (also after `0` then the same colors again):
-    // the cached IDs still match, though `0` cleared them.
+    // the cached IDs still match, though `0` cleared them. When only fg or
+    // underline changed, `blank_id` (bg-only) is unchanged; restore it before
+    // interning `id` so a table sweep keeps it live.
     if (attr.colors.eql(before.colors)) {
         attr.id = before.id;
         attr.blank_id = before.blank_id;
+    } else if (attr.colors.bg == before.colors.bg) {
+        attr.blank_id = before.blank_id;
+        const s = term.active();
+        attr.id = if (attr.colors.isDefault()) Style.Table.default_id else s.internStyle(attr.colors);
     } else {
         term.active().internPen();
     }
