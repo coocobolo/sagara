@@ -43,6 +43,24 @@ pub const Metric = struct {
 
     /// Which texture holds the glyph.
     kind: GlyphKind,
+
+    /// True when this slot holds a cached glyph metric. Uses the 1-byte tail
+    /// padding after `kind` so `AsciiLut` stores `Metric` directly at 16 B
+    /// (4 entries per 64 B cache line) instead of 18 B `?Metric`.
+    present: bool = false,
+
+    /// Empty sentinel slot for unpopulated `AsciiLut` entries.
+    pub const empty: Metric = .{
+        .width = 0,
+        .height = 0,
+        .bearing_x = 0,
+        .bearing_y = 0,
+        .advance = 0,
+        .atlas_x = 0,
+        .atlas_y = 0,
+        .kind = .gray,
+        .present = false,
+    };
 };
 
 /// Key of the single-glyph cache.
@@ -105,12 +123,27 @@ pub const Option = struct {
     height: u16 = 2048,
 };
 
+/// Number of `FaceKind` variants indexed by `AsciiLut`.
 pub const face_count = @typeInfo(FaceKind).@"enum".fields.len;
+/// Number of `Span` variants indexed by `AsciiLut`.
 pub const span_count = @typeInfo(Span).@"enum".fields.len;
-pub const AsciiLut = [face_count][span_count][128]?Metric;
+/// First printable ASCII codepoint cached in `AsciiLut` (U+0020 space).
+pub const ascii_start: u21 = 0x20;
+/// Exclusive upper bound of printable ASCII cached in `AsciiLut` (U+007F DEL).
+pub const ascii_end: u21 = 0x7F;
+/// Number of printable ASCII slots per `(face, span)` slice in `AsciiLut`.
+pub const ascii_count: usize = ascii_end - ascii_start;
+/// Flat direct-mapped cache for printable ASCII glyphs (`0x20..0x7E`).
+pub const AsciiLut = [face_count][span_count][ascii_count]Metric;
 
+comptime {
+    std.debug.assert(@sizeOf(Metric) == 16);
+    std.debug.assert(@sizeOf(AsciiLut) == face_count * span_count * ascii_count * 16);
+}
+
+/// Returns an `AsciiLut` with every slot initialized to `Metric.empty`.
 pub fn initAsciiLut() AsciiLut {
-    return [1][span_count][128]?Metric{[1][128]?Metric{[1]?Metric{null} ** 128} ** span_count} ** face_count;
+    return [1][span_count][ascii_count]Metric{[1][ascii_count]Metric{[1]Metric{.empty} ** ascii_count} ** span_count} ** face_count;
 }
 
 const Atlas = @This();
@@ -135,7 +168,7 @@ glyph_cache: std.AutoHashMap(Key, Metric),
 /// Grapheme cluster cache, keyed by `hashSequence`.
 sequence_cache: std.AutoHashMap(u64, Metric),
 
-/// Flat L1-resident cache table for ASCII codepoints (0..127).
+/// Flat L1-resident cache table for printable ASCII codepoints (`0x20..0x7E`).
 /// Eliminates hash calculation and hash map probing during frame building.
 ascii_lut: AsciiLut = initAsciiLut(),
 
@@ -238,10 +271,11 @@ pub fn deinit(self: *Atlas) void {
 /// Returns the cached metric for `codepoint` drawn across `span` cells,
 /// rasterizing and uploading it on a miss.
 pub fn get(self: *Atlas, gpa: Allocator, rasterizer: *Rasterizer, codepoint: u21, face: FaceKind, span: Span) !Metric {
-    if (codepoint < 128) {
+    if (codepoint >= ascii_start and codepoint < ascii_end) {
         const f = @intFromEnum(face);
         const s = @intFromEnum(span);
-        if (self.ascii_lut[f][s][codepoint]) |m| return m;
+        const m = self.ascii_lut[f][s][codepoint - ascii_start];
+        if (m.present) return m;
     }
 
     const key: Key = .{ .codepoint = codepoint, .face = face, .span = span };
@@ -250,8 +284,8 @@ pub fn get(self: *Atlas, gpa: Allocator, rasterizer: *Rasterizer, codepoint: u21
     // atlas is always cached; a failed rasterize or upload drops it.
     const gop = try self.glyph_cache.getOrPut(key);
     if (gop.found_existing) {
-        if (codepoint < 128) {
-            self.ascii_lut[@intFromEnum(face)][@intFromEnum(span)][codepoint] = gop.value_ptr.*;
+        if (codepoint >= ascii_start and codepoint < ascii_end) {
+            self.ascii_lut[@intFromEnum(face)][@intFromEnum(span)][codepoint - ascii_start] = gop.value_ptr.*;
         }
         return gop.value_ptr.*;
     }
@@ -260,8 +294,8 @@ pub fn get(self: *Atlas, gpa: Allocator, rasterizer: *Rasterizer, codepoint: u21
     const glyph = try rasterizer.rasterize(gpa, codepoint, face, span);
     const metric = try self.upload(glyph);
     gop.value_ptr.* = metric;
-    if (codepoint < 128) {
-        self.ascii_lut[@intFromEnum(face)][@intFromEnum(span)][codepoint] = metric;
+    if (codepoint >= ascii_start and codepoint < ascii_end) {
+        self.ascii_lut[@intFromEnum(face)][@intFromEnum(span)][codepoint - ascii_start] = metric;
     }
     return gop.value_ptr.*;
 }
@@ -283,6 +317,7 @@ pub fn upload(self: *Atlas, glyph: Rasterizer.Glyph) !Metric {
             .height = 0,
             .kind = .gray,
             .width = 0,
+            .present = true,
         };
     }
 
@@ -324,6 +359,7 @@ pub fn upload(self: *Atlas, glyph: Rasterizer.Glyph) !Metric {
         .bearing_y = glyph.bearing_y,
         .advance = glyph.advance,
         .kind = glyph.kind,
+        .present = true,
     };
 }
 

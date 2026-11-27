@@ -285,9 +285,18 @@ fn testCacheHit() !void {
     const m1 = try atlas.get(alloc, &rasterizer, 'A', .regular, .single);
     const m2 = try atlas.get(alloc, &rasterizer, 'A', .regular, .single);
     try testing.expectEqual(m1, m2);
-    const cached = atlas.ascii_lut[@intFromEnum(Rasterizer.FaceKind.regular)][@intFromEnum(Rasterizer.Span.single)]['A'];
-    try testing.expect(cached != null);
-    try testing.expectEqual(m1, cached.?);
+    const cached = atlas.ascii_lut[@intFromEnum(Rasterizer.FaceKind.regular)][@intFromEnum(Rasterizer.Span.single)]['A' - Atlas.ascii_start];
+    try testing.expect(cached.present);
+    try testing.expectEqual(m1, cached);
+}
+
+test "Atlas.Metric and AsciiLut: 16-byte cache-aligned slots with printable bounds" {
+    try testing.expectEqual(@as(usize, 16), @sizeOf(Atlas.Metric));
+    try testing.expect(!Atlas.Metric.empty.present);
+    const lut = Atlas.initAsciiLut();
+    try testing.expectEqual(@as(usize, Atlas.face_count * Atlas.span_count * Atlas.ascii_count * 16), @sizeOf(Atlas.AsciiLut));
+    try testing.expect(!lut[0][0][0].present);
+    try testing.expect(!lut[0][0][Atlas.ascii_count - 1].present);
 }
 
 fn testBoldVsRegular() !void {
