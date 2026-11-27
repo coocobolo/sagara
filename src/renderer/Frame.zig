@@ -6,7 +6,7 @@ const log = std.log.scoped(.framedata);
 
 const renderer = @import("root.zig");
 
-const gl = renderer.gl;
+const gl = @import("gl.zig");
 const Atlas = renderer.Atlas;
 
 const Cell = renderer.Cell;

@@ -1,7 +1,5 @@
 const std = @import("std");
 
-pub const gl = @import("gl.zig");
-
 pub const Atlas = @import("Atlas.zig");
 
 pub const Frame = @import("Frame.zig");

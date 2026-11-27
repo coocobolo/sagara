@@ -186,6 +186,11 @@ pub fn Renderer(comptime option: TerminalOption) type {
             self.selection_blur.invalidate();
         }
 
+        /// Updates the active OpenGL viewport to match a resized framebuffer.
+        pub fn setViewport(_: *Self, width: u32, height: u32) void {
+            gl.viewport(0, 0, @intCast(width), @intCast(height));
+        }
+
         pub fn deinit(self: *Self) void {
             self.blur.deinit();
             self.selection_blur.deinit();

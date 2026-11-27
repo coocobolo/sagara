@@ -31,7 +31,6 @@ const unicode = rex.unicode;
 const renderer_mod = rex.renderer;
 const decoration_config = @import("renderer/decoration_config.zig");
 const Atlas = renderer_mod.Atlas;
-const gl = renderer_mod.gl;
 const Window = @import("platform/Window.zig");
 const Platform = @import("platform/Platform.zig");
 const PlatformEvents = @import("platform/Event.zig");
@@ -1605,7 +1604,7 @@ pub fn handleResize(self: *App, dimension: Dimension(u16)) void {
         (frame_buffer_width -| layout.origin_x *| 2) -| new_cols *| cell_width, (frame_buffer_height -| layout.origin_y *| 2) -| new_rows *| cell_height,
     });
 
-    gl.viewport(0, 0, @intCast(frame_buffer_width), @intCast(frame_buffer_height));
+    self.renderer.setViewport(frame_buffer_width, frame_buffer_height);
 
     self.selection = .empty; // clear selection on resize
     self.needs_redraw = true;
