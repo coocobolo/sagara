@@ -800,7 +800,7 @@ pub fn init(
     errdefer if (ascii_frames) |*frames| frames.deinit(gpa);
     var initial_pending_banner: ?PendingAlert = null;
     if (kit) |k| {
-        k.configure(KitOverlay.Options.fromConfig(active_config.ui, active_config.window));
+        k.configure(.fromConfig(active_config.ui, active_config.window));
         if (active_config.wellbeing.enabled and active_config.window.wellbeing_widget.default_visible) {
             _ = k.toggleWellbeingWidget();
             _ = k.syncWellbeingWidget(wellbeingWidgetSnapshot(&wellbeing_state));
@@ -2179,7 +2179,7 @@ pub fn reloadConfig(self: *App) void {
     self.blink_rapid.setPeriod(self.config.cursor.rapid_blink_interval_ms);
     self.updateScrollbarHover();
     if (self.kit) |kit| {
-        kit.configure(KitOverlay.Options.fromConfig(self.config.ui, self.config.window));
+        kit.configure(.fromConfig(self.config.ui, self.config.window));
         if (!self.config.window.banner.enabled) {
             self.pending_banner = null;
             if (kit.dismissAlert()) self.needs_redraw = true;
