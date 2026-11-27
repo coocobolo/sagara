@@ -266,6 +266,7 @@ pub fn Driver(comptime option: Option) type {
                 if (self.should_exit.load(.acquire)) break;
 
                 var had_input = false;
+                var had_events = false;
                 var total_read: usize = 0;
 
                 self.terminal_mutex.lockUncancelable(self.io);
@@ -273,6 +274,9 @@ pub fn Driver(comptime option: Option) type {
                 var queued_before = outbound.pending();
                 if (self.takeQueuedInput(&terminal, &reply_buffer, &outbound, &latency_worker, (pollfds[1].revents & system.POLL.IN) != 0)) {
                     had_input = true;
+                    if (terminal.events.any()) {
+                        had_events = self.accumulateEvents(&terminal) or had_events;
+                    }
                 }
                 if (outbound.pending() > queued_before) echo_deadline_ns = awakeNs(self.io) +| echo_window_ns;
 
@@ -326,7 +330,7 @@ pub fn Driver(comptime option: Option) type {
                         self.drainRepliesToPty(&terminal, &reply_buffer, &outbound);
 
                         if (terminal.events.any()) {
-                            self.accumulateEvents(&terminal);
+                            had_events = self.accumulateEvents(&terminal) or had_events;
                         }
                     }
 
@@ -337,7 +341,7 @@ pub fn Driver(comptime option: Option) type {
                         pollfds[0].fd = -1;
                         terminal.end();
                         if (terminal.events.any()) {
-                            self.accumulateEvents(&terminal);
+                            had_events = self.accumulateEvents(&terminal) or had_events;
                         }
                     }
                 }
@@ -348,6 +352,9 @@ pub fn Driver(comptime option: Option) type {
                 queued_before = outbound.pending();
                 if (self.takeQueuedInput(&terminal, &reply_buffer, &outbound, &latency_worker, false)) {
                     had_input = true;
+                    if (terminal.events.any()) {
+                        had_events = self.accumulateEvents(&terminal) or had_events;
+                    }
                 }
                 if (outbound.pending() > queued_before) echo_deadline_ns = awakeNs(self.io) +| echo_window_ns;
                 // Replies produced by the read, and any key byte the first
@@ -397,7 +404,7 @@ pub fn Driver(comptime option: Option) type {
                         }
                     }
                     if (self.wakeup_fn) |wake| wake();
-                } else if (child_closed or (terminal.events.any())) {
+                } else if (child_closed or had_events) {
                     if (self.wakeup_fn) |wake| wake();
                 }
             }
@@ -590,9 +597,9 @@ pub fn Driver(comptime option: Option) type {
             self.shared_modes.store(@bitCast(modes), .release);
         }
 
-        fn accumulateEvents(self: *Self, terminal: *TerminalType) void {
+        fn accumulateEvents(self: *Self, terminal: *TerminalType) bool {
             const term_ev = terminal.takeEvents();
-            var ev = EventSet.fromInt(term_ev.flags.toInt());
+            const ev = EventSet.fromInt(term_ev.flags.toInt());
 
             // RIS empties the title without a `title` event.
             if (term_ev.has(.title) or term_ev.has(.hard_reset)) {
@@ -610,7 +617,9 @@ pub fn Driver(comptime option: Option) type {
 
             if (ev.any()) {
                 self.shared_events.set(ev);
+                return true;
             }
+            return false;
         }
 
         // GUI Thread API:
