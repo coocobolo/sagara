@@ -156,7 +156,8 @@ pub fn Driver(comptime option: Option) type {
             // Publish an initial blank frame so acquireLatest never fails on start
             tb.publish();
 
-            const iq = try InputQueue.init();
+            var iq = try InputQueue.init();
+            errdefer iq.deinit();
 
             self.* = .{
                 .allocator = allocator,
@@ -170,14 +171,16 @@ pub fn Driver(comptime option: Option) type {
                 .shared_events = .{},
                 .shared_resize = std.atomic.Value(u32).init(0),
                 .sync_output_timeout_ms = options.sync_output_timeout_ms,
-                .last_frame = self.triple_buffer.acquireLatest(),
+                .last_frame = null,
                 .terminal = null,
                 .terminal_mutex = .init,
                 .wakeup_fn = options.wakeup_fn,
                 .latency = latency,
             };
+            self.last_frame = self.triple_buffer.acquireLatest();
 
             const thread = try std.Thread.spawn(.{}, workerThreadMain, .{ self, options });
+            errdefer comptime unreachable;
             self.thread = thread;
 
             return self;

@@ -337,3 +337,28 @@ test "ThreadedDriver: takeClipboard handles write/read, frees >64 KiB buffer, an
     try testing.expectEqual(@as(usize, 0), driver.clipboard_data.capacity);
     try testing.expectEqual(@as(?root.ClipboardRequest, null), driver.takeClipboard(out_buf));
 }
+
+test "ThreadedDriver: create rolls back cleanly on allocation failure" {
+    const DriverType = threaded.Driver(test_option);
+    const TB = threaded.TripleBuffer(test_option);
+
+    // Count exact allocations performed by `create` before `std.Thread.spawn`:
+    // 1 for `allocator.create(Self)` plus `TripleBuffer.init`.
+    var counter = testing.FailingAllocator.init(testing.allocator, .{});
+    var tb: TB = try .init(counter.allocator());
+    tb.deinit(counter.allocator());
+    const create_allocs = 1 + counter.alloc_index;
+
+    const options: root.Options = .{
+        .theme = Theme.default,
+        .sync_output_timeout_ms = 150,
+    };
+
+    for (0..create_allocs) |fail_index| {
+        var failing = testing.FailingAllocator.init(testing.allocator, .{ .fail_index = fail_index });
+        try testing.expectError(
+            error.OutOfMemory,
+            DriverType.create(failing.allocator(), testing.io, Pty.inactive, options, latency_trace.none),
+        );
+    }
+}
