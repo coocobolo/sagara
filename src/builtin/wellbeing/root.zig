@@ -10,6 +10,7 @@ pub const winddown = @import("winddown.zig");
 pub const localtime = @import("localtime.zig");
 pub const dashboard = @import("dashboard.zig");
 pub const focus = @import("focus.zig");
+pub const Overlay = @import("Overlay.zig");
 
 const log = std.log.scoped(.wellbeing);
 
