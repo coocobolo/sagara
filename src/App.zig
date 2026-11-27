@@ -152,7 +152,9 @@ latency_path: if (latency_trace.enabled) []u8 else void =
 word_classifier: unicode.Classifier,
 
 // Wellbeing & Focus state
-wellbeing_state: wellbeing.Wellbeing,
+/// Heap-allocated so the 6.6 KB wellbeing state (5.8 KB of cold disk
+/// snapshots) stays off `App`; owned and destroyed in `deinit`.
+wellbeing_state: *wellbeing.Wellbeing,
 /// Owned, destroyed in `deinit` and restarted on a config reload; see
 /// `startWellbeingWatch`.
 wellbeing_watch: ?*FileWatch = null,
@@ -383,12 +385,15 @@ pub fn init(
     });
     errdefer renderer.deinit();
 
-    var wellbeing_state = wellbeing.Wellbeing.init(active_config.wellbeing);
+    const wellbeing_state = try gpa.create(wellbeing.Wellbeing);
+    errdefer gpa.destroy(wellbeing_state);
+    wellbeing_state.* = .init(active_config.wellbeing);
     const open_ms: i64 = @intCast(std.Io.Clock.Timestamp.now(io, .real).raw.toMilliseconds());
     wellbeing_state.open(io, dirs.state, open_ms) catch |err| {
         log.warn("cannot read wellbeing state in {s}: {t}; starting empty", .{ wellbeing_state.stateDir(dirs.state), err });
     };
-    const wellbeing_watch = startWellbeingWatch(gpa, &wellbeing_state, dirs.state);
+    errdefer wellbeing_state.close(io);
+    const wellbeing_watch = startWellbeingWatch(gpa, wellbeing_state, dirs.state);
     errdefer if (wellbeing_watch) |watch| watch.destroy(gpa);
 
     // Created before the driver, which writes to it, and destroyed after it.
@@ -446,7 +451,7 @@ pub fn init(
         k.configure(.fromConfig(active_config.ui, active_config.window));
         if (active_config.wellbeing.enabled and active_config.window.wellbeing_widget.default_visible) {
             _ = k.toggleWellbeingWidget();
-            _ = k.syncWellbeingWidget(wellbeingWidgetSnapshot(&wellbeing_state));
+            _ = k.syncWellbeingWidget(wellbeingWidgetSnapshot(wellbeing_state));
         }
         if (active_config.window.banner.enabled) {
             if (startup_banner) |b| {
@@ -539,6 +544,7 @@ pub fn deinit(self: *App, gpa: std.mem.Allocator) void {
         log.err("cannot save wellbeing state in {s}: {t}", .{ self.wellbeing_state.stateDir(self.dirs.state), err });
     };
     self.wellbeing_state.close(self.io);
+    gpa.destroy(self.wellbeing_state);
     self.dirs.deinit(gpa);
     // Last: the window, rasterizer and driver above were set up from config
     // values that live here.
@@ -843,7 +849,7 @@ fn renderFrame(self: *App) !bool {
                 .source = self.asciiSource(),
                 .aspect = self.config.window.wellbeing_ascii.cell_aspect,
                 .time_s = self.ascii_state.timeSeconds(),
-                .progress = self.ascii_state.progress(&self.wellbeing_state),
+                .progress = self.ascii_state.progress(self.wellbeing_state),
                 .palette = kit_ascii_canvas.Palette.fromTheme(theme, accent),
                 .backdrop = backdrop,
                 .screen_w = fb_width,
@@ -1182,7 +1188,7 @@ fn pasteFromClipboard(self: *App) void {
 /// Synchronizes wellbeing alerts and lock screen state with the UI kit overlay.
 fn syncWellbeingKit(self: *App, new_alert_fired: bool) void {
     const kit = self.kit orelse return;
-    const wb = &self.wellbeing_state;
+    const wb = self.wellbeing_state;
 
     // If the toast tracking the active wellbeing alert was dismissed or expired,
     // clear the underlying alert (unless a fresh alert replaced it this tick).
@@ -1753,7 +1759,7 @@ pub fn reloadConfig(self: *App) void {
     }
     // The state directory, file name or `enabled` may have changed.
     if (self.wellbeing_watch) |watch| watch.destroy(self.allocator);
-    self.wellbeing_watch = startWellbeingWatch(self.allocator, &self.wellbeing_state, self.dirs.state);
+    self.wellbeing_watch = startWellbeingWatch(self.allocator, self.wellbeing_state, self.dirs.state);
     // The keys accept only ASCII, so this fails only on a broken invariant;
     // keep the previous classifier then rather than lose word selection.
     if (unicode.Classifier.init(self.config.selection.classifier)) |classifier| {
@@ -2995,7 +3001,7 @@ fn onClose(self: *App) void {
 
 fn wellbeingOverlayMode(self: *const App) wellbeing.Overlay.Mode {
     const ascii = self.config.window.wellbeing_ascii;
-    return self.ascii_state.mode(&self.wellbeing_state, self.window_focused, .{
+    return self.ascii_state.mode(self.wellbeing_state, self.window_focused, .{
         .enabled = ascii.enabled,
         .all_triggers = ascii.trigger == .all,
     });
@@ -3020,7 +3026,7 @@ fn asciiSource(self: *const App) kit_ascii_canvas.Source {
 }
 
 fn wellbeingAccent(self: *const App, theme: *const kit_theme) kit_theme.Color {
-    const wb = &self.wellbeing_state;
+    const wb = self.wellbeing_state;
     if (wb.current_alert.kind == .screen_limit) return theme.destructive;
     if (wb.isFocusPausedByAlert()) return theme.warning;
     return theme.success;
