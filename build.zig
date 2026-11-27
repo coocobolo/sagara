@@ -575,7 +575,16 @@ pub fn build(b: *std.Build) !void {
             .module = "glfw",
             .fragment = "glfw/",
             .backend = "src/platform/glfw",
+            .allowed_dirs = .{},
             .allowed = .{ "src/platform/backend.zig", "src/root.zig" },
+        },
+        .{
+            .module = "gl.zig",
+            .fragment = "renderer/gl.zig",
+            .backend = "src/renderer",
+            // ADR 0011 keeps GL context creation in platform backends; tool/host.zig is pre-existing.
+            .allowed_dirs = .{"src/platform"},
+            .allowed = .{"src/tool/host.zig"},
         },
     };
     inline for (module_rules) |rule| {
@@ -584,6 +593,7 @@ pub fn build(b: *std.Build) !void {
         run.addDirectoryArg(b.path(rule.backend));
         run.addArg(rule.module);
         run.addArg(rule.fragment);
+        inline for (rule.allowed_dirs) |dir| run.addDirectoryArg(b.path(dir));
         inline for (rule.allowed) |file| run.addFileArg(b.path(file));
         import_check_step.dependOn(&run.step);
     }

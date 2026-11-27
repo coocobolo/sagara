@@ -57,7 +57,10 @@ fn scan(
 }
 
 fn isAllowed(path: []const u8, allowed: []const []const u8) bool {
-    for (allowed) |candidate| if (std.mem.eql(u8, path, candidate)) return true;
+    for (allowed) |candidate| {
+        if (std.mem.eql(u8, path, candidate)) return true;
+        if (std.mem.startsWith(u8, path, candidate) and path.len > candidate.len and path[candidate.len] == std.fs.path.sep) return true;
+    }
     return false;
 }
 
