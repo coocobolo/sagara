@@ -108,21 +108,28 @@ fn pairIndex(left: u21, right: u21) ?usize {
     return @as(usize, left - 0x20) * printable + (right - 0x20);
 }
 
-/// Opens a face for every text style.
+/// Opens a face for every text style, returning by value. Prefer `initInPlace`
+/// when initializing inside a heap-allocated owner to avoid a ~190 KB stack copy.
 pub fn init(files: Files, options: Options) ft.FtError!KitFont {
-    var self: KitFont = .{
-        .library = try ft.initFreeType(),
-        .faces = undefined,
-        .fallback_faces = null,
-        .icon_face = undefined,
-        .scale = options.scale,
-        .kerning = options.kerning,
-        .ascii_advance = undefined,
-        .digit_cell = undefined,
-        .ascii_glyph = undefined,
-        .ascii_kern = undefined,
-        .other_advance = undefined,
-    };
+    var self: KitFont = undefined;
+    try self.initInPlace(files, options);
+    return self;
+}
+
+/// Opens a face for every text style directly into `self`, avoiding a large
+/// stack temporary when owned on the heap. Release with `deinit`.
+pub fn initInPlace(self: *KitFont, files: Files, options: Options) ft.FtError!void {
+    self.library = try ft.initFreeType();
+    self.faces = undefined;
+    self.fallback_faces = null;
+    self.icon_face = undefined;
+    self.scale = options.scale;
+    self.kerning = options.kerning;
+    self.ascii_advance = undefined;
+    self.digit_cell = undefined;
+    self.ascii_glyph = undefined;
+    self.ascii_kern = undefined;
+    self.other_advance = undefined;
     // Closing the library closes every face it opened (FT_Done_Library).
     errdefer ft.doneFreeType(self.library) catch {};
 
@@ -143,7 +150,6 @@ pub fn init(files: Files, options: Options) ft.FtError!KitFont {
         self.fallback_faces = faces;
     }
     try self.setScale(options.scale);
-    return self;
 }
 
 pub fn deinit(self: *KitFont) void {

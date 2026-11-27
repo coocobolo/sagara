@@ -106,13 +106,29 @@ extra_len: u32 = 0,
 icons: [icon_capacity]IconGlyph = undefined,
 icons_len: u32 = 0,
 
-/// Needs a current GL context.
+/// Needs a current GL context. Prefer `initInPlace` when initializing inside a
+/// heap-allocated owner to avoid a ~161 KB stack copy.
 pub fn init() Shader.Error!KitPainter {
-    var self: KitPainter = .{
-        .shader = try Shader.init(@embedFile("shaders/kit.vert"), @embedFile("shaders/kit.frag")),
-        .vao = 0,
-        .vbo = 0,
-    };
+    var self: KitPainter = undefined;
+    try self.initInPlace();
+    return self;
+}
+
+/// Initializes GL state and glyph caches directly into `self`, avoiding a large
+/// stack temporary when owned on the heap. Needs a current GL context; release
+/// with `deinit`.
+pub fn initInPlace(self: *KitPainter) Shader.Error!void {
+    self.shader = try Shader.init(@embedFile("shaders/kit.vert"), @embedFile("shaders/kit.frag"));
+    self.vao = 0;
+    self.vbo = 0;
+    self.instances = undefined;
+    self.len = 0;
+    self.ascii = @splat(@splat(null));
+    self.extra = undefined;
+    self.extra_len = 0;
+    self.icons = undefined;
+    self.icons_len = 0;
+
     gl.genVertexArrays(1, &self.vao);
     gl.genBuffers(1, &self.vbo);
     gl.bindVertexArray(self.vao);
@@ -142,7 +158,6 @@ pub fn init() Shader.Error!KitPainter {
 
     gl.bindVertexArray(0);
     gl.bindBuffer(gl.ARRAY_BUFFER, 0);
-    return self;
 }
 
 fn offsetPointer(comptime field: []const u8) ?*const anyopaque {
