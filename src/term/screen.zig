@@ -203,13 +203,14 @@ pub fn Screen(comptime option: Option) type {
         /// Advances by 1 on each full-screen scroll-up (O(1) scroll).
         scroll_offset: u32 = 0,
         /// Allocated ring capacity (power of two): `primary_ring_rows` for
-        /// `.primary`, `alt_ring_rows` for `.alternate`.
-        ring_rows: u16,
+        /// `.primary`, `alt_ring_rows` for `.alternate`. Stored as `u32` so it
+        /// packs in the same cache line as `scroll_offset` and `scrollback_used`.
+        ring_rows: u32,
         /// Bitmask `ring_rows - 1` for O(1) power-of-two ring wrapping.
-        ring_mask: u16,
+        ring_mask: u32,
         /// Scrollback row limit for this screen (`max_scrollback` for `.primary`,
         /// `0` for `.alternate`).
-        max_scrollback_rows: u16,
+        max_scrollback_rows: u32,
 
         // Scrollback
 
@@ -1702,11 +1703,9 @@ pub fn Screen(comptime option: Option) type {
                 }
 
                 if (comptime is_scrollback_used) {
-                    if (self.max_scrollback_rows > 0) {
-                        self.scrollback_used = @min(self.scrollback_used + count, self.max_scrollback_rows);
-                        if (self.viewport_offset > 0) {
-                            self.viewport_offset = @min(self.viewport_offset + @as(u32, @intCast(count)), self.scrollback_used);
-                        }
+                    self.scrollback_used = @min(self.scrollback_used + @as(u32, @intCast(count)), self.max_scrollback_rows);
+                    if (self.viewport_offset > 0) {
+                        self.viewport_offset = @min(self.viewport_offset + @as(u32, @intCast(count)), self.scrollback_used);
                     }
                 }
 
@@ -1959,9 +1958,7 @@ pub fn Screen(comptime option: Option) type {
                         self.total_lines_scrolled += @intCast(scroll_count);
 
                         if (comptime is_scrollback_used) {
-                            if (self.max_scrollback_rows > 0) {
-                                self.scrollback_used = @min(self.scrollback_used + scroll_count, self.max_scrollback_rows);
-                            }
+                            self.scrollback_used = @min(self.scrollback_used + @as(u32, @intCast(scroll_count)), self.max_scrollback_rows);
                         }
 
                         self.cursor.row = @intCast(new_rows - 1);

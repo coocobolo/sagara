@@ -6831,13 +6831,13 @@ test "Screen.init(.alternate): allocates viewport-only ring with no scrollback o
     defer alt.deinit(alloc);
 
     // Primary gets 1024-row ring + scratch_cells; alternate gets 32-row ring + empty scratch.
-    try testing.expectEqual(@as(u16, 1024), primary.ring_rows);
+    try testing.expectEqual(@as(u32, 1024), primary.ring_rows);
     try testing.expectEqual(@as(usize, 1024 * 24), primary.cells.len);
     try testing.expectEqual(@as(usize, 1024 * 24), primary.scratch_cells.len);
 
-    try testing.expectEqual(@as(u16, 32), alt.ring_rows);
-    try testing.expectEqual(@as(u16, 31), alt.ring_mask);
-    try testing.expectEqual(@as(u16, 0), alt.max_scrollback_rows);
+    try testing.expectEqual(@as(u32, 32), alt.ring_rows);
+    try testing.expectEqual(@as(u32, 31), alt.ring_mask);
+    try testing.expectEqual(@as(u32, 0), alt.max_scrollback_rows);
     try testing.expectEqual(@as(usize, 32 * 24), alt.cells.len);
     try testing.expectEqual(@as(usize, 0), alt.scratch_cells.len);
     try testing.expectEqual(@as(usize, 32), alt.row_map.len);
