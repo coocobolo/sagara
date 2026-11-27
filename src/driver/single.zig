@@ -58,6 +58,22 @@ pub fn Driver(comptime option: Option) type {
 
         pub const Modes = SharedModes;
 
+        /// Heap-allocates and initializes a synchronous driver. Owned by the
+        /// caller; release with `destroy`.
+        pub fn create(allocator: Allocator, io: std.Io, pty: Pty, options: root.Options) !*Self {
+            const self = try allocator.create(Self);
+            errdefer allocator.destroy(self);
+            self.* = try .init(allocator, io, pty, options);
+            return self;
+        }
+
+        /// Releases resources owned by the driver and frees its heap allocation.
+        pub fn destroy(self: *Self) void {
+            const allocator = self.allocator;
+            self.deinit();
+            allocator.destroy(self);
+        }
+
         /// Creates the terminal with `options`. The driver owns `pty` from
         /// here on and closes it in `deinit`.
         pub fn init(allocator: Allocator, io: std.Io, pty: Pty, options: root.Options) !Self {

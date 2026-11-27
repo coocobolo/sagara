@@ -102,16 +102,20 @@ pub fn Driver(comptime option: Option) type {
     const FrameType = term.Frame(option);
 
     return union(enum) {
-        single: SingleType,
+        single: *SingleType,
         threaded: *ThreadedType,
 
         const Self = @This();
+
+        comptime {
+            std.debug.assert(@sizeOf(Self) == 16);
+        }
 
         /// Releases resources owned by the driver, destroying the terminal,
         /// freeing buffers, and closing the PTY.
         pub fn deinit(self: *Self) void {
             switch (self.*) {
-                .single => |*d| d.deinit(),
+                .single => |d| d.destroy(),
                 .threaded => |d| d.destroy(),
             }
         }
@@ -119,7 +123,7 @@ pub fn Driver(comptime option: Option) type {
         /// Updates the active terminal color theme dynamically.
         pub fn setTheme(self: *Self, theme: Theme) void {
             switch (self.*) {
-                .single => |*d| d.setTheme(theme),
+                .single => |d| d.setTheme(theme),
                 .threaded => |d| _ = d.sendInput(.{ .set_theme = theme }),
             }
         }
@@ -127,7 +131,7 @@ pub fn Driver(comptime option: Option) type {
         /// Drains accumulated driver events and checks if a fresh frame is ready.
         pub fn pollAndDrain(self: *Self) !Events {
             return switch (self.*) {
-                .single => |*d| d.pollAndDrain(),
+                .single => |d| d.pollAndDrain(),
                 .threaded => |d| d.pollAndDrain(),
             };
         }
@@ -135,7 +139,7 @@ pub fn Driver(comptime option: Option) type {
         /// Returns the freshest viewport snapshot.
         pub fn getFrame(self: *const Self) *const FrameType {
             return switch (self.*) {
-                .single => |*d| d.getFrame(),
+                .single => |d| d.getFrame(),
                 .threaded => |d| d.getFrame(),
             };
         }
@@ -160,7 +164,7 @@ pub fn Driver(comptime option: Option) type {
         /// Sends an input event (keystroke, mouse, resize, focus) to the driver.
         pub fn sendInput(self: *Self, event: InputEvent) !void {
             switch (self.*) {
-                .single => |*d| try d.sendInput(event),
+                .single => |d| try d.sendInput(event),
                 .threaded => |d| {
                     if (!d.sendInput(event)) return error.InputQueueFull;
                 },
@@ -170,7 +174,7 @@ pub fn Driver(comptime option: Option) type {
         /// Sends raw bytes to the child process via the PTY.
         pub fn sendBytes(self: *Self, bytes: []const u8) !void {
             switch (self.*) {
-                .single => |*d| try d.sendBytes(bytes),
+                .single => |d| try d.sendBytes(bytes),
                 .threaded => |d| try d.sendBytes(bytes),
             }
         }
@@ -179,7 +183,7 @@ pub fn Driver(comptime option: Option) type {
         /// read) to the PTY as is, never bracketed.
         pub fn sendReply(self: *Self, bytes: []const u8) !void {
             switch (self.*) {
-                .single => |*d| try d.sendReply(bytes),
+                .single => |d| try d.sendReply(bytes),
                 .threaded => |d| try d.sendReply(bytes),
             }
         }
@@ -187,7 +191,7 @@ pub fn Driver(comptime option: Option) type {
         /// Writes pasted clipboard text to the PTY.
         pub fn writePaste(self: *Self, text: []const u8) !void {
             switch (self.*) {
-                .single => |*d| try d.writePaste(text),
+                .single => |d| try d.writePaste(text),
                 .threaded => |d| try d.writePaste(text),
             }
         }
@@ -195,7 +199,7 @@ pub fn Driver(comptime option: Option) type {
         /// Returns a snapshot of shared terminal modes (cursor keys, mouse tracking, etc.).
         pub fn getModes(self: *const Self) SharedModes {
             return switch (self.*) {
-                .single => |*d| d.getModes(),
+                .single => |d| d.getModes(),
                 .threaded => |d| d.getModes(),
             };
         }
@@ -204,7 +208,7 @@ pub fn Driver(comptime option: Option) type {
         /// `buf`. Null when none is pending.
         pub fn takeClipboard(self: *Self, buf: *[option.max_clipboard_bytes]u8) ?ClipboardRequest {
             return switch (self.*) {
-                .single => |*d| d.takeClipboard(buf),
+                .single => |d| d.takeClipboard(buf),
                 .threaded => |d| d.takeClipboard(buf),
             };
         }
@@ -213,7 +217,7 @@ pub fn Driver(comptime option: Option) type {
         /// until a program sets one with OSC 0 or 2, and after RIS.
         pub fn copyTitle(self: *const Self, buf: *[term.max_title_len:0]u8) [:0]const u8 {
             return switch (self.*) {
-                .single => |*d| d.copyTitle(buf),
+                .single => |d| d.copyTitle(buf),
                 .threaded => |d| d.copyTitle(buf),
             };
         }
@@ -221,7 +225,7 @@ pub fn Driver(comptime option: Option) type {
         /// Returns the process ID of the child process running on the PTY.
         pub fn getPid(self: *const Self) posix.pid_t {
             return switch (self.*) {
-                .single => |*d| d.getPid(),
+                .single => |d| d.getPid(),
                 .threaded => |d| d.getPid(),
             };
         }
@@ -229,7 +233,7 @@ pub fn Driver(comptime option: Option) type {
         /// Returns the file descriptor of the master PTY end.
         pub fn getMasterFd(self: *const Self) posix.fd_t {
             return switch (self.*) {
-                .single => |*d| d.pty.master,
+                .single => |d| d.pty.master,
                 .threaded => |d| d.pty.master,
             };
         }
@@ -237,7 +241,7 @@ pub fn Driver(comptime option: Option) type {
         /// Copies selected text into `buf` without allocating. Returns bytes written.
         pub fn copySelectionText(self: *Self, selection: anytype, buf: []u8) usize {
             return switch (self.*) {
-                .single => |*d| d.copySelectionText(selection, buf),
+                .single => |d| d.copySelectionText(selection, buf),
                 .threaded => |d| d.copySelectionText(selection, buf),
             };
         }
@@ -309,7 +313,7 @@ test "driver: Driver polymorphic union dispatch" {
     };
 
     {
-        const s: Single(opt) = try .init(testing.allocator, testing.io, Pty.inactive, .{ .theme = Theme.default, .sync_output_timeout_ms = 150 });
+        const s: *Single(opt) = try .create(testing.allocator, testing.io, Pty.inactive, .{ .theme = Theme.default, .sync_output_timeout_ms = 150 });
         var driver: Driver(opt) = .{ .single = s };
         defer driver.deinit();
 

@@ -65,7 +65,7 @@ test "Driver: single and threaded polymorphic dispatch" {
     };
 
     const driver_options: rex.driver.Options = .{ .theme = .default, .sync_output_timeout_ms = 150 };
-    const single_driver: App.SingleDriverType = try .init(allocator, testing.io, pty_single, driver_options);
+    const single_driver: *App.SingleDriverType = try .create(allocator, testing.io, pty_single, driver_options);
     var driver_s: App.Driver = .{ .single = single_driver };
     defer driver_s.deinit();
 
@@ -176,7 +176,7 @@ const ClipboardRig = struct {
         try rex.termio.pipe.openSocketPair(&sv, .{ .NONBLOCK = true });
         errdefer _ = system.close(sv[1]);
         const pty: rex.termio.pty.Posix = .{ .master = sv[0], .pid = -1, .stdout_read_fd = -1, .error_read_fd = -1 };
-        var driver: App.Driver = .{ .single = try .init(std.testing.allocator, std.testing.io, pty, .{ .theme = .default, .sync_output_timeout_ms = 150 }) };
+        var driver: App.Driver = .{ .single = try .create(std.testing.allocator, std.testing.io, pty, .{ .theme = .default, .sync_output_timeout_ms = 150 }) };
         errdefer driver.deinit();
         return .{
             .driver = driver,
