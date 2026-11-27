@@ -5,7 +5,7 @@ const log = std.log.scoped(.scrollbar);
 
 const gl = @import("gl.zig");
 const Shader = @import("Shader.zig");
-const Dimension = @import("dimension.zig").Dimension;
+const Dimension = @import("../dimension.zig").Dimension;
 
 pub const State = struct {
     /// Thumb position along its travel: 0 at the top (oldest line),

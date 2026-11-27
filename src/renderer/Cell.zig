@@ -7,7 +7,7 @@ const Shader = @import("Shader.zig");
 const Buffer = @import("buffer.zig").CellBuffer;
 const Flags = @import("Frame.zig").Flags;
 const SplicedRange = @import("Frame.zig").SplicedRange;
-const Dimension = @import("dimension.zig").Dimension;
+const Dimension = @import("../dimension.zig").Dimension;
 
 pub const Option = struct {};
 

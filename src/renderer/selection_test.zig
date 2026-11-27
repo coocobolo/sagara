@@ -14,8 +14,8 @@ test "selection backdrop blur spreads offscreen scene color inside the pill" {
 
     const width = 64;
     const height = 64;
-    const cell: @import("dimension.zig").Dimension(f32) = .{ .width = 8, .height = 16 };
-    const frame: @import("dimension.zig").Dimension(f32) = .{ .width = width, .height = height };
+    const cell: @import("../dimension.zig").Dimension(f32) = .{ .width = 8, .height = 16 };
+    const frame: @import("../dimension.zig").Dimension(f32) = .{ .width = width, .height = height };
 
     var bg = try Background.init(1, .default);
     defer bg.deinit();

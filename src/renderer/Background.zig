@@ -6,7 +6,7 @@ const log = std.log.scoped(.background);
 const gl = @import("gl.zig");
 const Shader = @import("Shader.zig");
 const Buffer = @import("buffer.zig").BgBuffer;
-const Dimension = @import("dimension.zig").Dimension;
+const Dimension = @import("../dimension.zig").Dimension;
 
 /// The background color of one cell, or of both halves of a wide one.
 /// Decorations are drawn by the Decoration pass.

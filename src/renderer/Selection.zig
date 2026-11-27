@@ -5,7 +5,7 @@ const std = @import("std");
 
 const gl = @import("gl.zig");
 const Shader = @import("Shader.zig");
-const Dimension = @import("dimension.zig").Dimension;
+const Dimension = @import("../dimension.zig").Dimension;
 const Kind = @import("../Selection.zig").Kind;
 const Buffer = @import("buffer.zig").SelectionBuffer;
 

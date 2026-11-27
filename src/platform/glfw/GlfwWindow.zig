@@ -6,7 +6,7 @@ const builtin = @import("builtin");
 
 const c = @import("glfw");
 const gl = @import("../../renderer/gl.zig");
-const Dimension = @import("../../renderer/dimension.zig").Dimension;
+const Dimension = @import("../../dimension.zig").Dimension;
 const Window = @import("../Window.zig");
 
 const GlfwWindow = @This();

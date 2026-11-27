@@ -5,7 +5,7 @@ const std = @import("std");
 
 const Buffer = @import("buffer.zig").DecorationBuffer;
 const gl = @import("gl.zig");
-const Dimension = @import("dimension.zig").Dimension;
+const Dimension = @import("../dimension.zig").Dimension;
 const Flags = @import("Frame.zig").Flags;
 const hyperlink = @import("../config/hyperlink.zig");
 const decoration_config = @import("../config/decoration.zig");

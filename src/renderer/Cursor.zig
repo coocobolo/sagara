@@ -5,7 +5,7 @@ const gl = @import("gl.zig");
 
 const Shader = @import("Shader.zig");
 const Atlas = @import("Atlas.zig");
-const Dimension = @import("dimension.zig").Dimension;
+const Dimension = @import("../dimension.zig").Dimension;
 const cellOff = @import("buffer.zig").cellOff;
 const CellBuffer = @import("buffer.zig").CellBuffer;
 const CellInstance = @import("Cell.zig").Instance;

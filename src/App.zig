@@ -42,8 +42,8 @@ const Scrollbar = renderer_mod.Scrollbar;
 const SelectionState = renderer_mod.Selection.State;
 
 const Renderer = renderer_mod.Renderer;
-const Dimension = renderer_mod.Dimension;
 const dimension_mod = @import("dimension.zig");
+const Dimension = dimension_mod.Dimension;
 const saturate = @import("saturate.zig");
 const FrameBuilder = renderer_mod.Frame.Builder;
 const kit_alert = @import("kit/alert.zig");
@@ -3969,7 +3969,7 @@ fn onFramebufferSize(self: *App, width: u32, height: u32) void {
         self.applyContentScale(scale);
     }
     // A no-op when applyContentScale already resized to this size.
-    self.handleResize(.{ .height = dim.height, .width = dim.width });
+    self.handleResize(dim);
 }
 
 fn onContentScale(self: *App, x: f32, y: f32) void {

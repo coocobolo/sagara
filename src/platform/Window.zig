@@ -4,7 +4,7 @@
 //! to that backend.
 
 const backend = @import("backend.zig").selected;
-const Dimension = @import("../renderer/dimension.zig").Dimension;
+const Dimension = @import("../dimension.zig").Dimension;
 
 const Window = @This();
 
