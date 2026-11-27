@@ -44,6 +44,7 @@ test {
     _ = @import("OutboundQueue.zig");
     _ = @import("paste_test.zig");
     _ = @import("triple_buffer.zig");
+    _ = @import("triple_buffer_test.zig");
     _ = @import("single.zig");
     _ = @import("threaded.zig");
     std.testing.refAllDecls(@This());

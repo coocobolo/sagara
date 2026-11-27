@@ -81,11 +81,13 @@ pub fn Buffer(comptime option: Option) type {
         /// Atomically publishes the current fill_idx as the new ready frame.
         /// Reclaims the previously ready buffer as the next fill buffer.
         /// Wait-free: executes in a single atomic swap instruction.
+        /// `.acq_rel` releases the filled frame to the consumer and acquires
+        /// the reclaimed buffer from the consumer's `.acq_rel` cmpxchg.
         pub fn publish(self: *Self) void {
             const new_ready = self.fill_idx;
             // Pack: ready_idx = new_ready, has_new = 1 (bit 2 set)
             const state_word: u32 = (@as(u32, new_ready) & 0x3) | (1 << 2);
-            const prev = self.shared_state.swap(state_word, .release);
+            const prev = self.shared_state.swap(state_word, .acq_rel);
             // The previously ready index becomes our next fill buffer
             self.fill_idx = @intCast(prev & 0x3);
         }
@@ -108,7 +110,9 @@ pub fn Buffer(comptime option: Option) type {
                 // Next state: ready_idx becomes our old read_idx, has_new is cleared (0)
                 const next_state: u32 = @as(u32, self.read_idx) & 0x3;
 
-                if (self.shared_state.cmpxchgWeak(cur, next_state, .acquire, .monotonic)) |stale| {
+                // `.acq_rel` acquires the published frame from the producer and
+                // releases our previous `read_idx` back for producer reuse.
+                if (self.shared_state.cmpxchgWeak(cur, next_state, .acq_rel, .monotonic)) |stale| {
                     cur = stale;
                 } else {
                     self.read_idx = @intCast(ready_idx);
