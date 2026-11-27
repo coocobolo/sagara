@@ -759,6 +759,7 @@ pub fn init(
         .theme = resolved_theme,
         .sync_output_timeout_ms = sync_output_timeout_ms,
         .term_name = term_name,
+        .wakeup_fn = Platform.postWakeup,
     };
     // The single-threaded driver is for tests.
     var driver: Driver = .{ .threaded = try ThreadedDriverType.create(gpa, io, pty, driver_options, latency) };
@@ -766,8 +767,6 @@ pub fn init(
 
     const clipboard_buf = try gpa.create([terminal_option.max_clipboard_bytes + 1]u8);
     errdefer gpa.destroy(clipboard_buf);
-
-    driver.setWakeupFn(Platform.postWakeup);
 
     const background_alpha = active_config.window.background.alpha;
 

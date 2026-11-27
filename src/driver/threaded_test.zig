@@ -1,0 +1,74 @@
+const std = @import("std");
+const testing = std.testing;
+const posix = std.posix;
+const system = posix.system;
+
+const Option = @import("../term/term.zig").Option;
+const Theme = @import("../color/Theme.zig");
+const pipe = @import("../termio/pipe.zig");
+const Pty = @import("../termio/pty.zig").Posix;
+
+const root = @import("root.zig");
+const threaded = @import("threaded.zig");
+const latency_trace = @import("latency_trace.zig");
+
+const test_option: Option = .{
+    .max_rows = 24,
+    .max_cols = 80,
+    .max_scrollback = 100,
+};
+
+fn sleepNs(ns: u64) void {
+    const req: posix.timespec = .{
+        .sec = @intCast(ns / 1_000_000_000),
+        .nsec = @intCast(ns % 1_000_000_000),
+    };
+    var rem: posix.timespec = undefined;
+    _ = system.nanosleep(&req, &rem);
+}
+
+var startup_wake_count: std.atomic.Value(u32) = .init(0);
+
+fn onStartupWake() void {
+    _ = startup_wake_count.fetchAdd(1, .release);
+}
+
+test "ThreadedDriver: wakeup_fn in Options fires for PTY output queued before create" {
+    var sv: [2]posix.fd_t = undefined;
+    try pipe.openSocketPair(&sv, .{ .NONBLOCK = true });
+    defer _ = system.close(sv[1]);
+
+    // Queue output before the driver and worker thread exist.
+    const msg = "early prompt\r\n";
+    try testing.expectEqual(@as(isize, msg.len), system.write(sv[1], msg, msg.len));
+
+    startup_wake_count.store(0, .release);
+    const mock_pty: Pty = .{
+        .master = sv[0],
+        .pid = -1,
+        .stdout_read_fd = -1,
+        .error_read_fd = -1,
+    };
+    const options: root.Options = .{
+        .theme = Theme.default,
+        .sync_output_timeout_ms = 150,
+        .wakeup_fn = onStartupWake,
+    };
+
+    const driver = try threaded.Driver(test_option).create(
+        testing.allocator,
+        testing.io,
+        mock_pty,
+        options,
+        latency_trace.none,
+    );
+    defer driver.destroy();
+
+    var retries: usize = 2000;
+    while (retries > 0) : (retries -= 1) {
+        if (startup_wake_count.load(.acquire) > 0) break;
+        std.Thread.yield() catch {};
+        sleepNs(1_000_000);
+    }
+    try testing.expect(startup_wake_count.load(.acquire) > 0);
+}

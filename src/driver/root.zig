@@ -47,6 +47,7 @@ test {
     _ = @import("triple_buffer_test.zig");
     _ = @import("single.zig");
     _ = @import("threaded.zig");
+    _ = @import("threaded_test.zig");
     std.testing.refAllDecls(@This());
 }
 
@@ -76,6 +77,10 @@ pub const Options = struct {
     sync_output_timeout_ms: u32,
     /// The TERM the shell started with, reported by XTGETTCAP `TN`.
     term_name: term.term.TermName = .empty,
+    /// Callback invoked by the threaded driver to wake the GUI event loop on
+    /// new frames or events. Set before the worker thread starts; ignored by
+    /// `SingleDriver`.
+    wakeup_fn: ?*const fn () void = null,
 };
 
 /// An OSC 52 request taken from the terminal (ADR 0006).
@@ -108,14 +113,6 @@ pub fn Driver(comptime option: Option) type {
             switch (self.*) {
                 .single => |*d| d.deinit(),
                 .threaded => |d| d.destroy(),
-            }
-        }
-
-        /// Sets the callback invoked to wake the GUI event loop on new frames or events.
-        pub fn setWakeupFn(self: *Self, wake: ?*const fn () void) void {
-            switch (self.*) {
-                .single => {},
-                .threaded => |d| d.setWakeupFn(wake),
             }
         }
 
@@ -340,7 +337,6 @@ test "driver: Driver polymorphic union dispatch" {
         try testing.expect(!modes.reports_motion);
         try testing.expectEqual(Pty.inactive.master, driver.getMasterFd());
 
-        driver.setWakeupFn(null);
         driver.setTheme(Theme.default);
     }
 }

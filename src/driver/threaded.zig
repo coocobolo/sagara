@@ -156,7 +156,7 @@ pub fn Driver(comptime option: Option) type {
                 .last_frame = self.triple_buffer.acquireLatest(),
                 .terminal = null,
                 .terminal_mutex = .init,
-                .wakeup_fn = null,
+                .wakeup_fn = options.wakeup_fn,
                 .latency = latency,
             };
 
@@ -185,11 +185,6 @@ pub fn Driver(comptime option: Option) type {
             self.input_queue.deinit();
             self.triple_buffer.deinit(self.allocator);
             self.allocator.destroy(self);
-        }
-
-        /// Sets the callback invoked to wake the GUI event loop on new frames or events.
-        pub fn setWakeupFn(self: *Self, wake: ?*const fn () void) void {
-            self.wakeup_fn = wake;
         }
 
         /// Background worker thread routine.
@@ -1125,11 +1120,11 @@ test "ThreadedDriver: wakeup_fn callback and alternate screen alt_scroll" {
         .error_read_fd = -1,
     };
 
-    var driver = try DriverType.create(testing.allocator, testing.io, mock_pty, test_options, latency_trace.none);
-    defer driver.destroy();
-
     test_wake_count.store(0, .release);
-    driver.wakeup_fn = testWakeup;
+    var opts = test_options;
+    opts.wakeup_fn = testWakeup;
+    var driver = try DriverType.create(testing.allocator, testing.io, mock_pty, opts, latency_trace.none);
+    defer driver.destroy();
 
     // Output text from child: should trigger publish and invoke wakeup_fn
     _ = system.write(sv[1], "WakeupTest\r\n", 12);
