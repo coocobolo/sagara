@@ -72,3 +72,49 @@ test "ThreadedDriver: wakeup_fn in Options fires for PTY output queued before cr
     }
     try testing.expect(startup_wake_count.load(.acquire) > 0);
 }
+
+test "ThreadedDriver: takeEvents never yields 0x0 on back-to-back resize events" {
+    var sv: [2]posix.fd_t = undefined;
+    try pipe.openSocketPair(&sv, .{ .NONBLOCK = true });
+    defer _ = system.close(sv[1]);
+
+    const mock_pty: Pty = .{
+        .master = sv[0],
+        .pid = -1,
+        .stdout_read_fd = -1,
+        .error_read_fd = -1,
+    };
+    const options: root.Options = .{
+        .theme = Theme.default,
+        .sync_output_timeout_ms = 150,
+    };
+
+    const driver = try threaded.Driver(test_option).create(
+        testing.allocator,
+        testing.io,
+        mock_pty,
+        options,
+        latency_trace.none,
+    );
+    defer driver.destroy();
+
+    // Simulate the exact TOCTOU window: first resize was consumed via
+    // `shared_events.take()`, second resize is stored while `.resize` is
+    // re-armed, then two consecutive `takeEvents()` calls run.
+    const r2: u32 = (@as(u32, 40) << 16) | @as(u32, 120);
+    driver.shared_resize.store(r2, .release);
+    driver.shared_events.set(root.EventSet.of(.resize));
+
+    const first = driver.takeEvents();
+    const res1 = first.getResize() orelse return error.MissingResize;
+    try testing.expectEqual(@as(u16, 40), res1.rows);
+    try testing.expectEqual(@as(u16, 120), res1.cols);
+
+    // A second `.resize` bit arriving right after the first `take()` must
+    // still observe the latest dimensions, never 0x0.
+    driver.shared_events.set(root.EventSet.of(.resize));
+    const second = driver.takeEvents();
+    const res2 = second.getResize() orelse return error.MissingResize;
+    try testing.expectEqual(@as(u16, 40), res2.rows);
+    try testing.expectEqual(@as(u16, 120), res2.cols);
+}

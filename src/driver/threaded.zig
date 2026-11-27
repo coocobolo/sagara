@@ -646,7 +646,10 @@ pub fn Driver(comptime option: Option) type {
         /// Atomically retrieves and resets driver events (bell, title, resize, child_closed).
         pub fn takeEvents(self: *Self) Events {
             const bits = self.shared_events.take();
-            const resize_val = if (bits.has(.resize)) self.shared_resize.swap(0, .acq_rel) else 0;
+            // Load rather than swap(0): a second resize published between
+            // `take()` and this read leaves `.resize` set, so zeroing here
+            // would hand the next `takeEvents()` a spurious 0x0 resize.
+            const resize_val = if (bits.has(.resize)) self.shared_resize.load(.acquire) else 0;
 
             return .{
                 .flags = bits,
