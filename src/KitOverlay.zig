@@ -86,13 +86,29 @@ pub const CreateError = Allocator.Error || @import("freetype/root.zig").FtError 
 pub fn create(gpa: Allocator, files: KitFont.Files, scale: f32) CreateError!*KitOverlay {
     const self = try gpa.create(KitOverlay);
     errdefer gpa.destroy(self);
-    var font = try KitFont.init(files, .{ .scale = scale });
-    errdefer font.deinit();
-    self.* = .{
-        .font = font,
-        .painter = try KitPainter.init(),
-        .tree = undefined,
-    };
+
+    // Initialize every field directly in heap memory to avoid constructing a
+    // 383 KB `KitOverlay` temporary (plus 190 KB `KitFont` and 161 KB
+    // `KitPainter` temporaries) on `App.init`'s stack.
+    self.nodes = undefined;
+    self.lines = undefined;
+    self.toasts = .empty;
+    self.alert = .empty;
+    self.dialog = .empty;
+    self.lock_screen = .empty;
+    self.wellbeing_widget = .empty;
+    self.table = .empty;
+    self.link_hint_text = undefined;
+    self.elapsed_ms = 0;
+    self.motion = .settled;
+    self.color_scheme = .auto;
+    self.focus_ring_width = 3;
+    self.focus_ring_opacity = 50;
+    self.tooltip_metrics = .{};
+
+    try self.font.initInPlace(files, .{ .scale = scale });
+    errdefer self.font.deinit();
+    try self.painter.initInPlace();
     self.tree = .init(&self.nodes, &self.lines);
     return self;
 }

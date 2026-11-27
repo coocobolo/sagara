@@ -43,25 +43,10 @@ pub fn main(init: std.process.Init) !void {
     }
 
     if (subcmd) |sc| {
-        if (std.mem.eql(u8, sc, "tool")) {
-            try rex.tool.host.run(rex.tool.placeholder, init, argv0, &environ);
-            return;
-        }
-        if (std.mem.eql(u8, sc, "settings")) {
-            try rex.tool.host.run(rex.tool.settings, init, argv0, &environ);
-            return;
-        }
-
-        var stdout_buffer: [4096]u8 = undefined;
-        var stdout_writer = std.Io.File.stdout().writerStreaming(init.io, &stdout_buffer);
-        const out = &stdout_writer.interface;
-        runCommand(init, arena, &environ, &args, sc, custom_config_path, argv0, out) catch |err| switch (err) {
-            // stdout closed early, e.g. `rex config defaults | head`: the
-            // reader has what it wanted, so this isn't a failure.
-            error.WriteFailed => if (isBrokenPipe(stdout_writer.err)) return else return err,
-            else => return err,
-        };
-        out.flush() catch |err| if (!isBrokenPipe(stdout_writer.err)) return err;
+        // Keep tool/subcommand stack frames (~765 KB for `tool.host.run`) off
+        // `main`'s stack so normal terminal startup does not permanently fault
+        // those pages on `[stack]`.
+        try @call(.never_inline, dispatchSubcommand, .{ init, arena, &environ, &args, sc, custom_config_path, argv0 });
         return;
     }
 
@@ -70,6 +55,36 @@ pub fn main(init: std.process.Init) !void {
     defer app.deinit(init.gpa);
 
     try app.run();
+}
+
+fn dispatchSubcommand(
+    init: std.process.Init,
+    arena: std.mem.Allocator,
+    environ: *const std.process.Environ,
+    args: *std.process.Args.Iterator,
+    sc: []const u8,
+    custom_config_path: ?[]const u8,
+    argv0: []const u8,
+) !void {
+    if (std.mem.eql(u8, sc, "tool")) {
+        try rex.tool.host.run(rex.tool.placeholder, init, argv0, environ);
+        return;
+    }
+    if (std.mem.eql(u8, sc, "settings")) {
+        try rex.tool.host.run(rex.tool.settings, init, argv0, environ);
+        return;
+    }
+
+    var stdout_buffer: [4096]u8 = undefined;
+    var stdout_writer = std.Io.File.stdout().writerStreaming(init.io, &stdout_buffer);
+    const out = &stdout_writer.interface;
+    runCommand(init, arena, environ, args, sc, custom_config_path, argv0, out) catch |err| switch (err) {
+        // stdout closed early, e.g. `rex config defaults | head`: the
+        // reader has what it wanted, so this isn't a failure.
+        error.WriteFailed => if (isBrokenPipe(stdout_writer.err)) return else return err,
+        else => return err,
+    };
+    out.flush() catch |err| if (!isBrokenPipe(stdout_writer.err)) return err;
 }
 
 fn runCommand(
