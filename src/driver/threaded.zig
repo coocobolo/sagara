@@ -324,8 +324,6 @@ pub fn Driver(comptime option: Option) type {
                     }
 
                     if (total_read > 0) {
-                        self.shared_events.set(EventSet.of(.had_data));
-
                         // Drain replies to PTY once per batch
                         self.drainRepliesToPty(&terminal, &reply_buffer, &outbound);
 

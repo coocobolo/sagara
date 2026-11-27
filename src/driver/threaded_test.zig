@@ -188,3 +188,65 @@ test "ThreadedDriver: non-visual BEL and OSC 2 title events invoke wakeup_fn" {
     var title_buf: [256:0]u8 = undefined;
     try testing.expectEqualStrings("audit-title", driver.copyTitle(&title_buf));
 }
+
+test "ThreadedDriver: Mode 2026 hold does not report had_data until publish" {
+    var sv: [2]posix.fd_t = undefined;
+    try pipe.openSocketPair(&sv, .{ .NONBLOCK = true });
+    defer _ = system.close(sv[1]);
+
+    const mock_pty: Pty = .{
+        .master = sv[0],
+        .pid = -1,
+        .stdout_read_fd = -1,
+        .error_read_fd = -1,
+    };
+    const options: root.Options = .{
+        .theme = Theme.default,
+        .sync_output_timeout_ms = 200,
+    };
+
+    const driver = try threaded.Driver(test_option).create(
+        testing.allocator,
+        testing.io,
+        mock_pty,
+        options,
+        latency_trace.none,
+    );
+    defer driver.destroy();
+
+    // Begin synchronized output + write cells + title so we can confirm the
+    // worker actually processed the chunk while holding the frame.
+    const hold_seq = "\x1b[?2026hHeldText\x1b]2;held\x07";
+    _ = system.write(sv[1], hold_seq, hold_seq.len);
+
+    var title_buf: [256:0]u8 = undefined;
+    var retries: usize = 2000;
+    while (retries > 0) : (retries -= 1) {
+        if (std.mem.eql(u8, driver.copyTitle(&title_buf), "held")) break;
+        sleepNs(1_000_000);
+    }
+    try testing.expectEqualStrings("held", driver.copyTitle(&title_buf));
+
+    // Worker has read and parsed the bytes, but no frame is published yet:
+    // pollAndDrain must not claim `had_data`.
+    const held_ev = try driver.pollAndDrain();
+    try testing.expect(!held_ev.has(.had_data));
+    try testing.expect(!driver.hasNewFrame());
+
+    // End synchronized output: frame publishes and pollAndDrain reports `had_data`.
+    const release_seq = "\x1b[?2026l";
+    _ = system.write(sv[1], release_seq, release_seq.len);
+
+    var saw_data = false;
+    retries = 2000;
+    while (retries > 0) : (retries -= 1) {
+        const ev = try driver.pollAndDrain();
+        if (ev.has(.had_data)) {
+            saw_data = true;
+            break;
+        }
+        sleepNs(1_000_000);
+    }
+    try testing.expect(saw_data);
+    try testing.expectEqual(@as(u21, 'H'), driver.getFrame().displayRow(0)[0].codepoint);
+}
