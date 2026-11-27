@@ -831,10 +831,8 @@ pub fn Parser(comptime Handler: type, comptime options: ParserOptions) type {
 
                         if (bytes[i] == 0x1B) {
                             if (i + 1 < bytes.len and bytes[i + 1] == '[') {
-                                if (self.feedCsi(h, bytes, i)) |next| {
-                                    i = next;
-                                    continue;
-                                }
+                                i = self.feedCsi(h, bytes, i);
+                                continue;
                             }
                             // ESC needs a real transition (clear + enter escape): fall to step().
                         } else if (bytes[i] < 0x20) {
@@ -936,60 +934,65 @@ pub fn Parser(comptime Handler: type, comptime options: ParserOptions) type {
             return i;
         }
 
-        /// Scan and dispatch a CSI sequence beginning at `start`.
-        ///
-        /// On success, returns the index just past the final byte. Returns `null`
-        /// without changing parser state if the sequence is incomplete or its final
-        /// byte is not a CSI final; the caller then handles the ESC via `step()`.
-        ///
-        /// If a private marker (0x3C..0x3F) follows parameter bytes, enters
-        /// `.csi_ignore` and returns the marker's index. The marker is left unconsumed
-        /// so the caller can process it through the table-driven path, matching the
-        /// `.csi_param` to `.csi_ignore` transition.
-        fn feedCsi(self: *Self, h: *Handler, bytes: []const u8, start: usize) ?usize {
+        /// Single-pass fast path for `ESC [` starting in `.ground`. Parses
+        /// optional private marker, parameters, intermediates, and final byte
+        /// without scanning the parameter bytes twice. Incomplete sequences or
+        /// embedded controls leave the parser in the exact VT500 state at `p`.
+        fn feedCsi(self: *Self, h: *Handler, bytes: []const u8, start: usize) usize {
             const n = bytes.len;
             var p = start + 2;
 
-            const marker_at: ?usize = if (p < n and bytes[p] >= 0x3C and bytes[p] <= 0x3F) blk: {
-                p += 1;
-                break :blk p - 1;
-            } else null;
-
-            const params_begin = p;
-            // CSI parameter bytes are in the range 0x30..0x3B.
-            // scan bounds only, no state.
-            while (p < n and bytes[p] >= 0x30 and bytes[p] <= 0x3B) : (p += 1) {}
-            const params_end = p;
-
-            // A private marker here is invalid after parameters. Preserve the table
-            // parser's behaviour and leave the marker for processing in .csi_ignore.
-            if (p < n and bytes[p] >= 0x3C and bytes[p] <= 0x3F) {
-                self.state = .csi_ignore;
-                return p;
-            }
-
-            // Collect intermediates so they can be included in the dispatch.
-            while (p < n and bytes[p] >= 0x20 and bytes[p] <= 0x2F) : (p += 1) {}
-            const intermediates_end = p;
-
-            if (p >= n) return null;
-
-            const final = bytes[p];
-            if (final < 0x40 or final > 0x7E) return null;
-
+            // `ESC [` always enters `.csi_entry` and clears collected state.
             self.reset();
 
-            // marker is intermediates, not params
-            if (marker_at) |m| self.pushIntermediates(bytes[m]);
+            if (p < n and bytes[p] >= 0x3C and bytes[p] <= 0x3F) {
+                self.pushIntermediates(bytes[p]);
+                p += 1;
+            }
 
-            // fill params through the batched path, one slot open per separator,
-            // register-held digit accumulation, no per-byte pushParam machinery
-            _ = self.feedParamRun(bytes[0..params_end], params_begin, true);
-            for (bytes[params_end..intermediates_end]) |b| self.pushIntermediates(b);
+            // Parse parameters directly in one pass (register-held digit
+            // accumulation, no pre-scan).
+            p = self.feedParamRun(bytes, p, true);
 
-            self.dispatch(h, .csi_dispatch, final);
-            self.state = .ground;
-            return p + 1;
+            // Hot path: complete CSI with no intermediates (`0x40..0x7E`).
+            if (p < n) {
+                const b = bytes[p];
+                if (b >= 0x40 and b <= 0x7E) {
+                    @branchHint(.likely);
+                    self.dispatch(h, .csi_dispatch, b);
+                    self.state = .ground;
+                    return p + 1;
+                }
+
+                // Private marker after parameters is invalid: enter `.csi_ignore`.
+                if (b >= 0x3C and b <= 0x3F) {
+                    self.state = .csi_ignore;
+                    return p;
+                }
+            }
+
+            // Collect optional intermediates (`0x20..0x2F`).
+            const inter_start = p;
+            while (p < n and bytes[p] >= 0x20 and bytes[p] <= 0x2F) : (p += 1) {
+                self.pushIntermediates(bytes[p]);
+            }
+            const had_inter = p > inter_start;
+
+            if (p < n and bytes[p] >= 0x40 and bytes[p] <= 0x7E) {
+                self.dispatch(h, .csi_dispatch, bytes[p]);
+                self.state = .ground;
+                return p + 1;
+            }
+
+            // Incomplete CSI at chunk boundary or embedded control byte:
+            // hand off to the state machine at `p` in the exact VT500 state.
+            self.state = if (had_inter)
+                .csi_intermediate
+            else if (p > start + 2)
+                .csi_param
+            else
+                .csi_entry;
+            return p;
         }
 
         /// Feeds a contiguous payload span to the handler for the parser's current
