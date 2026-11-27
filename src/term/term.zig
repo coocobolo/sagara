@@ -917,6 +917,17 @@ pub fn Terminal(comptime option: Option) type {
                     continue;
                 }
 
+                if (bytes[i] >= 0x80) {
+                    // Contiguous high-byte run outside string states: feed
+                    // directly to the UTF-8 decoder without re-running
+                    // `asciiPrefixLen` and `inStringState` on every byte.
+                    const scr = self.active();
+                    while (i < bytes.len and bytes[i] >= 0x80) : (i += 1) {
+                        self.input.feedByte(scr, bytes[i]);
+                    }
+                    continue;
+                }
+
                 self.feedUtf8Byte(bytes[i]);
                 i += 1;
             }
