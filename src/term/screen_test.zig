@@ -58,14 +58,14 @@ test "Screen: ring_rows comptime constant" {
     try testing.expectEqual(32, primary_ring_rows); // 24 + 8
 }
 
-test "Screen: init - cells zeroed" {
+test "Screen: init - active cells zeroed" {
     const alloc = testing.allocator;
     var s = try altScreen(alloc);
     defer s.deinit(alloc);
 
     try testing.expectEqualDeep(
-        &([_]Cell{.{}} ** (alt_ring_rows * test_max_cols)),
-        s.cells,
+        &([_]Cell{.{}} ** (test_max_rows * test_max_cols)),
+        s.cells[0 .. test_max_rows * test_max_cols],
     );
 }
 
@@ -6767,6 +6767,48 @@ test "reflowBuffer: produces identical output when scratch_cells starts poisoned
     for (0..clean.active_rows) |r| {
         for (0..clean.active_cols) |c| {
             try testing.expectEqual(clean.cellAt(r, c), poisoned.cellAt(r, c));
+        }
+    }
+}
+
+test "Screen.init: untouched scrollback tail never leaks into active rows, scrollback, resize, or hardReset" {
+    const alloc = testing.allocator;
+    var s = try primaryScreen(alloc);
+    defer s.deinit(alloc);
+
+    // Poison every scrollback row beyond `max_rows` right after init.
+    const active_cap = test_max_rows * test_max_cols;
+    @memset(std.mem.sliceAsBytes(s.cells[active_cap..]), 0xAA);
+
+    s.setActive(8, 12);
+    // Scroll enough lines to wrap around the entire ring into the poisoned tail.
+    for (0..test_max_rows + test_max_scrollback + 4) |i| {
+        s.setCell(s.active_rows - 1, 0, .{ .codepoint = 'A' + @as(u21, @intCast(i % 26)), .kind = .narrow });
+        s.scrollUp(1);
+    }
+
+    // Active rows and visible scrollback rows must contain only valid cells, never 0xAA poison.
+    for (0..s.active_rows) |r| {
+        for (0..s.active_cols) |c| {
+            const cell = s.cellAt(r, c);
+            try testing.expect(cell.codepoint != 0x001AAAAA);
+            if (c > 0) try testing.expectEqual(Cell{}, cell);
+        }
+    }
+
+    // Grow rows (pulls from scrollback and clears newly exposed rows) and widen columns.
+    s.setActive(test_max_rows, test_max_cols);
+    for (0..s.active_rows) |r| {
+        for (1..s.active_cols) |c| {
+            try testing.expectEqual(Cell{}, s.cellAt(r, c));
+        }
+    }
+
+    // hardReset clears active area without reading or faulting scrollback tail.
+    s.hardReset();
+    for (0..s.active_rows) |r| {
+        for (0..s.active_cols) |c| {
+            try testing.expectEqual(Cell{}, s.cellAt(r, c));
         }
     }
 }

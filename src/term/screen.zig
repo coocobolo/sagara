@@ -322,7 +322,10 @@ pub fn Screen(comptime option: Option) type {
         /// Allocates cell rings, `row_map`, and style/grapheme tables. Release with `deinit`.
         pub fn init(gpa: std.mem.Allocator) std.mem.Allocator.Error!Self {
             const cells = try gpa.alignedAlloc(Cell, .@"64", ring_rows * max_cols);
-            @memset(cells, Cell{});
+            // Zero only the initial active viewport capacity; scrollback rows
+            // beyond `max_rows` stay untouched (virtual-only on mmap-backed
+            // allocators) until `scrollUp` zeroes each row as it enters service.
+            @memset(cells[0 .. max_rows * max_cols], Cell{});
             errdefer gpa.free(cells);
 
             const scratch_cells = if (comptime is_scrollback_used)
@@ -3021,7 +3024,7 @@ pub fn Screen(comptime option: Option) type {
             self.row_map_hi = 0;
 
             @memset(&self.line_attrs, .normal);
-            @memset(self.cells, Cell{});
+            @memset(self.cells[0 .. @as(usize, self.active_rows) * max_cols], Cell{});
             self.scroll_offset = 0;
             // Every cell and the pen are default now.
             self.styles.reset();
