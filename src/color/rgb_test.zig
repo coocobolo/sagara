@@ -49,3 +49,15 @@ test "Rgb: lerp interpolation" {
     const end = Rgb.lerp(c1, c2, 1.0);
     try std.testing.expectEqual(c2, end);
 }
+
+test "Rgb: toNormalizedRgba matches exact f32 division for all 0..255 channel values" {
+    for (0..256) |v| {
+        const c: u8 = @intCast(v);
+        const expected: f32 = @as(f32, @floatFromInt(c)) / 255.0;
+        const rgba = (Rgb{ .r = c, .g = c, .b = c }).toNormalizedRgba(0.85);
+        try std.testing.expectEqual(expected, rgba[0]);
+        try std.testing.expectEqual(expected, rgba[1]);
+        try std.testing.expectEqual(expected, rgba[2]);
+        try std.testing.expectEqual(@as(f32, 0.85), rgba[3]);
+    }
+}

@@ -35,12 +35,10 @@ pub inline fn toRgba(self: Rgb, a: u8) [4]f32 {
 }
 
 pub inline fn toNormalizedRgba(self: Rgb, a: f32) [4]f32 {
-    const scale: f32 = 1.0 / 255.0;
-
     return .{
-        @as(f32, @floatFromInt(self.r)) * scale,
-        @as(f32, @floatFromInt(self.g)) * scale,
-        @as(f32, @floatFromInt(self.b)) * scale,
+        @as(f32, @floatFromInt(self.r)) / 255.0,
+        @as(f32, @floatFromInt(self.g)) / 255.0,
+        @as(f32, @floatFromInt(self.b)) / 255.0,
         a,
     };
 }
