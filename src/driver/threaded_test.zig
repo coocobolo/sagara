@@ -250,3 +250,90 @@ test "ThreadedDriver: Mode 2026 hold does not report had_data until publish" {
     try testing.expect(saw_data);
     try testing.expectEqual(@as(u21, 'H'), driver.getFrame().displayRow(0)[0].codepoint);
 }
+
+test "ThreadedDriver: takeClipboard handles write/read, frees >64 KiB buffer, and never blocks on terminal_mutex" {
+    const gpa = testing.allocator;
+    const clip_opt: Option = .{
+        .max_rows = 24,
+        .max_cols = 80,
+        .max_scrollback = 100,
+        .max_clipboard_bytes = 128 * 1024,
+    };
+
+    var sv: [2]posix.fd_t = undefined;
+    try pipe.openSocketPair(&sv, .{ .NONBLOCK = true });
+    defer _ = system.close(sv[1]);
+
+    const mock_pty: Pty = .{
+        .master = sv[0],
+        .pid = -1,
+        .stdout_read_fd = -1,
+        .error_read_fd = -1,
+    };
+    const options: root.Options = .{
+        .theme = Theme.default,
+        .sync_output_timeout_ms = 150,
+    };
+
+    const driver = try threaded.Driver(clip_opt).create(
+        gpa,
+        testing.io,
+        mock_pty,
+        options,
+        latency_trace.none,
+    );
+    defer driver.destroy();
+
+    // Send an OSC 52 write larger than the 64 KiB retained capacity (72 KiB raw -> 96 KiB base64).
+    const raw_len = 72 * 1024;
+    const raw = try gpa.alloc(u8, raw_len);
+    defer gpa.free(raw);
+    for (raw, 0..) |*b, i| b.* = @truncate(i *% 29 +% 3);
+
+    const b64_len = std.base64.standard.Encoder.calcSize(raw.len);
+    const osc = try gpa.alloc(u8, 7 + b64_len + 1);
+    defer gpa.free(osc);
+    @memcpy(osc[0..7], "\x1b]52;c;");
+    _ = std.base64.standard.Encoder.encode(osc[7..][0..b64_len], raw);
+    osc[7 + b64_len] = 0x07;
+
+    var sent: usize = 0;
+    var retries: usize = 2000;
+    while (sent < osc.len) {
+        const n = system.write(sv[1], osc[sent..].ptr, osc.len - sent);
+        if (n > 0) {
+            sent += @intCast(n);
+        } else {
+            retries -= 1;
+            try testing.expect(retries > 0);
+            sleepNs(1_000_000);
+        }
+    }
+
+    var saw_clipboard = false;
+    retries = 2000;
+    while (retries > 0) : (retries -= 1) {
+        const ev = try driver.pollAndDrain();
+        if (ev.has(.clipboard)) {
+            saw_clipboard = true;
+            break;
+        }
+        sleepNs(1_000_000);
+    }
+    try testing.expect(saw_clipboard);
+
+    // Hold terminal_mutex on this thread and verify takeClipboard still completes
+    // immediately without deadlocking.
+    const out_buf = try gpa.create([clip_opt.max_clipboard_bytes]u8);
+    defer gpa.destroy(out_buf);
+
+    driver.terminal_mutex.lockUncancelable(testing.io);
+    const taken = driver.takeClipboard(out_buf);
+    driver.terminal_mutex.unlock(testing.io);
+
+    const req = taken orelse return error.MissingClipboard;
+    try testing.expect(req.write.targets.clipboard);
+    try testing.expectEqualSlices(u8, raw, req.write.data);
+    try testing.expectEqual(@as(usize, 0), driver.clipboard_data.capacity);
+    try testing.expectEqual(@as(?root.ClipboardRequest, null), driver.takeClipboard(out_buf));
+}

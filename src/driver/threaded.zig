@@ -83,6 +83,17 @@ pub fn Driver(comptime option: Option) type {
     return struct {
         const Self = @This();
 
+        const clipboard_retained_capacity: usize = 64 * 1024;
+
+        const PendingClipboard = union(enum) {
+            none,
+            write: term.term.Clipboard.Targets,
+            read: struct {
+                targets: term.term.Clipboard.Targets,
+                control_format: term.term.ControlFormat,
+            },
+        };
+
         allocator: Allocator,
         io: std.Io,
         pty_pid: posix.pid_t,
@@ -101,6 +112,12 @@ pub fn Driver(comptime option: Option) type {
         title_mutex: std.Io.Mutex = .init,
         title_len: u16 = 0,
         title: [term.max_title_len]u8 = undefined,
+        /// Pending OSC 52 request copied out by the worker on `.clipboard` and
+        /// consumed by the GUI in `takeClipboard`. `clipboard_mutex` guards
+        /// these fields so `takeClipboard` never blocks on `terminal_mutex`.
+        clipboard_mutex: std.Io.Mutex = .init,
+        clipboard_pending: PendingClipboard = .none,
+        clipboard_data: std.ArrayList(u8) = .empty,
         sync_output_timeout_ms: u32,
         /// Consumer-local cached frame pointer updated on GUI thread; aligned to 64B to prevent false sharing with worker atomics.
         last_frame: ?*const FrameType align(64) = null,
@@ -181,6 +198,7 @@ pub fn Driver(comptime option: Option) type {
                 .paste, .reply => |bytes| self.allocator.free(bytes),
                 else => {},
             };
+            self.clipboard_data.deinit(self.allocator);
             self.pty.close(self.io);
             self.input_queue.deinit();
             self.triple_buffer.deinit(self.allocator);
@@ -595,9 +613,17 @@ pub fn Driver(comptime option: Option) type {
             self.shared_modes.store(@bitCast(modes), .release);
         }
 
+        fn clearClipboardData(self: *Self) void {
+            if (self.clipboard_data.capacity > clipboard_retained_capacity) {
+                self.clipboard_data.clearAndFree(self.allocator);
+            } else {
+                self.clipboard_data.clearRetainingCapacity();
+            }
+        }
+
         fn accumulateEvents(self: *Self, terminal: *TerminalType) bool {
             const term_ev = terminal.takeEvents();
-            const ev = EventSet.fromInt(term_ev.flags.toInt());
+            var ev = EventSet.fromInt(term_ev.flags.toInt());
 
             // RIS empties the title without a `title` event.
             if (term_ev.has(.title) or term_ev.has(.hard_reset)) {
@@ -606,6 +632,41 @@ pub fn Driver(comptime option: Option) type {
                 defer self.title_mutex.unlock(self.io);
                 @memcpy(self.title[0..title.len], title);
                 self.title_len = @intCast(title.len);
+            }
+
+            // RIS supersedes any pending OSC 52 request in the same chunk.
+            if (term_ev.has(.hard_reset)) {
+                _ = terminal.takeClipboard();
+                self.clipboard_mutex.lockUncancelable(self.io);
+                defer self.clipboard_mutex.unlock(self.io);
+                self.clipboard_pending = .none;
+                self.clearClipboardData();
+                ev.remove(.clipboard);
+            } else if (term_ev.has(.clipboard)) {
+                const req, const data = terminal.takeClipboard();
+                self.clipboard_mutex.lockUncancelable(self.io);
+                defer self.clipboard_mutex.unlock(self.io);
+                switch (req) {
+                    .none => {},
+                    .write => |targets| {
+                        self.clipboard_data.clearRetainingCapacity();
+                        if (self.clipboard_data.appendSlice(self.allocator, data)) {
+                            self.clipboard_pending = .{ .write = targets };
+                        } else |err| {
+                            log.err("dropping {d}-byte OSC 52 write: {}", .{ data.len, err });
+                            self.clipboard_pending = .none;
+                            self.clearClipboardData();
+                            ev.remove(.clipboard);
+                        }
+                    },
+                    .read => |targets| {
+                        self.clipboard_pending = .{ .read = .{
+                            .targets = targets,
+                            .control_format = terminal.control_format,
+                        } };
+                        self.clearClipboardData();
+                    },
+                }
             }
 
             if (term_ev.has(.resize)) {
@@ -714,19 +775,22 @@ pub fn Driver(comptime option: Option) type {
         }
 
         /// Takes the pending OSC 52 request, copying a write's data into
-        /// `buf`. Null when none is pending or the worker has stopped.
+        /// `buf`. Null when none is pending.
         pub fn takeClipboard(self: *Self, buf: *[option.max_clipboard_bytes]u8) ?root.ClipboardRequest {
-            self.terminal_mutex.lockUncancelable(self.io);
-            defer self.terminal_mutex.unlock(self.io);
-            const terminal = self.terminal orelse return null;
-            const request, const data = terminal.takeClipboard();
-            return switch (request) {
+            self.clipboard_mutex.lockUncancelable(self.io);
+            defer self.clipboard_mutex.unlock(self.io);
+            const pending = self.clipboard_pending;
+            self.clipboard_pending = .none;
+            return switch (pending) {
                 .none => null,
                 .write => |targets| blk: {
-                    @memcpy(buf[0..data.len], data);
-                    break :blk .{ .write = .{ .targets = targets, .data = buf[0..data.len] } };
+                    const len = self.clipboard_data.items.len;
+                    std.debug.assert(len <= buf.len);
+                    @memcpy(buf[0..len], self.clipboard_data.items);
+                    self.clearClipboardData();
+                    break :blk .{ .write = .{ .targets = targets, .data = buf[0..len] } };
                 },
-                .read => |targets| .{ .read = .{ .targets = targets, .control_format = terminal.control_format } },
+                .read => |read| .{ .read = .{ .targets = read.targets, .control_format = read.control_format } },
             };
         }
 
