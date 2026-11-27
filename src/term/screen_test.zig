@@ -46,11 +46,11 @@ const primary_ring_rows = std.math.ceilPowerOfTwoAssert(usize, test_max_rows + t
 
 // helpers
 fn altScreen(alloc: std.mem.Allocator) !AltScreen {
-    return .init(alloc);
+    return .init(alloc, .alternate);
 }
 
 fn primaryScreen(alloc: std.mem.Allocator) !PrimaryScreen {
-    return .init(alloc);
+    return .init(alloc, .primary);
 }
 
 test "Screen: ring_rows comptime constant" {
@@ -6811,4 +6811,47 @@ test "Screen.init: untouched scrollback tail never leaks into active rows, scrol
             try testing.expectEqual(Cell{}, s.cellAt(r, c));
         }
     }
+}
+
+test "Screen.init(.alternate): allocates viewport-only ring with no scrollback or scratch_cells" {
+    const alloc = testing.allocator;
+    const BigOpt: Option = .{
+        .max_rows = 24,
+        .max_cols = 24,
+        .tab_width = 8,
+        .max_scrollback = 1000,
+        .name = "t",
+        .version = "0",
+    };
+    const BigScreen = Screen(BigOpt);
+
+    var primary = try BigScreen.init(alloc, .primary);
+    defer primary.deinit(alloc);
+    var alt = try BigScreen.init(alloc, .alternate);
+    defer alt.deinit(alloc);
+
+    // Primary gets 1024-row ring + scratch_cells; alternate gets 32-row ring + empty scratch.
+    try testing.expectEqual(@as(u16, 1024), primary.ring_rows);
+    try testing.expectEqual(@as(usize, 1024 * 24), primary.cells.len);
+    try testing.expectEqual(@as(usize, 1024 * 24), primary.scratch_cells.len);
+
+    try testing.expectEqual(@as(u16, 32), alt.ring_rows);
+    try testing.expectEqual(@as(u16, 31), alt.ring_mask);
+    try testing.expectEqual(@as(u16, 0), alt.max_scrollback_rows);
+    try testing.expectEqual(@as(usize, 32 * 24), alt.cells.len);
+    try testing.expectEqual(@as(usize, 0), alt.scratch_cells.len);
+    try testing.expectEqual(@as(usize, 32), alt.row_map.len);
+
+    // Scrolling past alt's ring wraps cleanly and never accumulates scrollback.
+    alt.setActive(10, 12);
+    for (0..80) |i| {
+        alt.setCell(alt.active_rows - 1, 0, .{ .codepoint = 'A' + @as(u21, @intCast(i % 26)), .kind = .narrow });
+        alt.scrollUp(1);
+    }
+    try testing.expectEqual(@as(u32, 0), alt.scrollback_used);
+    try testing.expect(alt.scroll_offset < alt.ring_rows);
+
+    // reflowBuffer is a safe no-op on alternate screens (never touches empty scratch_cells).
+    alt.reflowBuffer(10, 8);
+    try testing.expectEqual(@as(u32, 0), alt.scrollback_used);
 }

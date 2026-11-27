@@ -675,8 +675,9 @@ const TermcapName = struct {
 /// A terminal: feed it pty output, then read `active()` and `events`.
 ///
 /// It allocates only in `init` and does no I/O. It holds no pointers
-/// into itself, so it can be moved. Both screens share one type, so the
-/// alternate screen carries scrollback it never uses.
+/// into itself, so it can be moved. Both screens share one type; the
+/// alternate screen is initialized with `.alternate` so it allocates only
+/// a viewport-sized ring with no scrollback or reflow scratch buffer.
 ///
 ///   var t = try Terminal(opt).init(alloc);
 ///   defer t.deinit(alloc);
@@ -743,9 +744,9 @@ pub fn Terminal(comptime option: Option) type {
         /// Allocates both screens and the clipboard buffer. Release with
         /// `deinit`.
         pub fn init(alloc: std.mem.Allocator) std.mem.Allocator.Error!Self {
-            var primary: ScreenType = try .init(alloc);
+            var primary: ScreenType = try .init(alloc, .primary);
             errdefer primary.deinit(alloc);
-            var alternate: ScreenType = try .init(alloc);
+            var alternate: ScreenType = try .init(alloc, .alternate);
             errdefer alternate.deinit(alloc);
 
             return .{

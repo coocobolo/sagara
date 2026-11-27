@@ -135,24 +135,24 @@ pub fn Screen(comptime option: Option) type {
 
     // Total rows in the ring buffer (active capacity + scrollback capacity)
     const logical_ring_rows = max_rows + max_scrollback;
-    const ring_rows = std.math.ceilPowerOfTwoAssert(usize, logical_ring_rows);
-    const ring_mask = ring_rows - 1;
+    const primary_ring_rows = std.math.ceilPowerOfTwoAssert(usize, logical_ring_rows);
+    const alt_ring_rows = std.math.ceilPowerOfTwoAssert(usize, max_rows);
 
     const max_u16: usize = std.math.maxInt(u16);
     comptime {
-        if (ring_rows == 0) {
+        if (primary_ring_rows == 0) {
             @compileError("ring_rows must be greater than zero");
         }
 
-        if (ring_rows < max_rows) {
+        if (primary_ring_rows < max_rows) {
             @compileError("ring_rows must be >= max_rows");
         }
 
-        if (ring_rows > max_u16) {
+        if (primary_ring_rows > max_u16) {
             @compileError("ring_rows must fit in u16");
         }
 
-        if (!std.math.isPowerOfTwo(ring_rows)) {
+        if (!std.math.isPowerOfTwo(primary_ring_rows)) {
             @compileError("ring_rows must be a power of two");
         }
     }
@@ -160,14 +160,24 @@ pub fn Screen(comptime option: Option) type {
     return struct {
         const Self = @This();
 
+        /// Buffer role passed to `init`.
+        pub const Role = enum {
+            /// Full scrollback ring (`ceilPowerOfTwo(max_rows + max_scrollback)`)
+            /// plus a reflow scratch buffer.
+            primary,
+            /// Viewport-only ring (`ceilPowerOfTwo(max_rows)`) with no
+            /// scrollback and no reflow scratch buffer.
+            alternate,
+        };
+
         // Instrumentation only, gated so release builds pay nothing.
 
         pub const Rotation = enum { left, right };
 
-        inline fn wrapAdd(a: usize, b: usize) usize {
-            std.debug.assert(a < ring_rows);
+        inline fn wrapAdd(self: *const Self, a: usize, b: usize) usize {
+            std.debug.assert(a < self.ring_rows);
             std.debug.assert(b <= max_rows);
-            return (a + b) & ring_mask;
+            return (a + b) & self.ring_mask;
         }
 
         pub const ViewportPosition = enum { bottom, top };
@@ -192,6 +202,14 @@ pub fn Screen(comptime option: Option) type {
         /// Physical index of logical row 0 (top of the active area).
         /// Advances by 1 on each full-screen scroll-up (O(1) scroll).
         scroll_offset: u32 = 0,
+        /// Allocated ring capacity (power of two): `primary_ring_rows` for
+        /// `.primary`, `alt_ring_rows` for `.alternate`.
+        ring_rows: u16,
+        /// Bitmask `ring_rows - 1` for O(1) power-of-two ring wrapping.
+        ring_mask: u16,
+        /// Scrollback row limit for this screen (`max_scrollback` for `.primary`,
+        /// `0` for `.alternate`).
+        max_scrollback_rows: u16,
 
         // Scrollback
 
@@ -260,7 +278,7 @@ pub fn Screen(comptime option: Option) type {
         /// to uphold.
         dirty_rows: std.bit_set.StaticBitSet(max_rows) = .empty,
 
-        line_attrs: [ring_rows]LineAttr = std.mem.zeroes([ring_rows]LineAttr),
+        line_attrs: [primary_ring_rows]LineAttr = std.mem.zeroes([primary_ring_rows]LineAttr),
 
         /// Colors and OSC 8 links of this screen's cells (ADR 0005, ADR 0012).
         /// Owned; 352 KiB of style tables allocated by `init`.
@@ -319,9 +337,14 @@ pub fn Screen(comptime option: Option) type {
 
         // FIXME: large configs such as max_scrollback = 10_000 and max_cols = 500
         // allocate huge cell rings (`rows * cols * @sizeOf(Cell)`).
-        /// Allocates cell rings, `row_map`, and style/grapheme tables. Release with `deinit`.
-        pub fn init(gpa: std.mem.Allocator) std.mem.Allocator.Error!Self {
-            const cells = try gpa.alignedAlloc(Cell, .@"64", ring_rows * max_cols);
+        /// Allocates cell rings, `row_map`, and style/grapheme tables for `role`.
+        /// `.alternate` allocates only the viewport ring (`alt_ring_rows`) and
+        /// skips the reflow scratch buffer. Release with `deinit`.
+        pub fn init(gpa: std.mem.Allocator, comptime role: Role) std.mem.Allocator.Error!Self {
+            const use_scrollback = comptime (role == .primary and is_scrollback_used);
+            const rows: usize = if (use_scrollback) primary_ring_rows else alt_ring_rows;
+
+            const cells = try gpa.alignedAlloc(Cell, .@"64", rows * max_cols);
             // Zero only the initial active viewport capacity; scrollback rows
             // beyond `max_rows` stay untouched (virtual-only on mmap-backed
             // allocators) until `scrollUp` zeroes each row as it enters service.
@@ -329,16 +352,19 @@ pub fn Screen(comptime option: Option) type {
             errdefer gpa.free(cells);
 
             const scratch_cells = if (comptime is_scrollback_used)
-                // `reflowBuffer` lazily zeroes each row it emits into `scratch`,
-                // so leaving these pages untouched keeps the 7 MiB ring virtual
-                // until a column-width reflow actually happens.
-                try gpa.alignedAlloc(Cell, .@"64", ring_rows * max_cols)
+                if (comptime use_scrollback)
+                    // `reflowBuffer` lazily zeroes each row it emits into `scratch`,
+                    // so leaving these pages untouched keeps the 7 MiB ring virtual
+                    // until a column-width reflow actually happens.
+                    try gpa.alignedAlloc(Cell, .@"64", rows * max_cols)
+                else
+                    &[_]Cell{}
             else {};
-            errdefer if (comptime is_scrollback_used) gpa.free(scratch_cells);
+            errdefer if (comptime use_scrollback) gpa.free(scratch_cells);
 
-            var row_map = try gpa.alloc(u16, ring_rows);
+            var row_map = try gpa.alloc(u16, rows);
             errdefer gpa.free(row_map);
-            for (0..ring_rows) |i| row_map[i] = @intCast(i);
+            for (0..rows) |i| row_map[i] = @intCast(i);
 
             const styles: Style.Table = try .init(gpa);
 
@@ -348,6 +374,9 @@ pub fn Screen(comptime option: Option) type {
                 .row_map = row_map,
                 .cells = cells,
                 .scratch_cells = scratch_cells,
+                .ring_rows = @intCast(rows),
+                .ring_mask = @intCast(rows - 1),
+                .max_scrollback_rows = if (use_scrollback) @intCast(max_scrollback) else 0,
                 .tab_stops = comptime defaultTabStops(),
                 .scroll_bottom = default_scroll_bottom,
                 .scrollback_used = if (is_scrollback_used) 0 else {},
@@ -362,7 +391,9 @@ pub fn Screen(comptime option: Option) type {
         /// Frees all cell rings, `row_map`, and style/grapheme tables allocated by `init`.
         pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
             allocator.free(self.cells);
-            if (comptime is_scrollback_used) allocator.free(self.scratch_cells);
+            if (comptime is_scrollback_used) {
+                if (self.scratch_cells.len > 0) allocator.free(self.scratch_cells);
+            }
             allocator.free(self.row_map);
             self.styles.deinit(allocator);
             self.urls.deinit();
@@ -384,7 +415,7 @@ pub fn Screen(comptime option: Option) type {
             else
                 self.row_map[logical_row];
 
-            return (self.scroll_offset + offset) & ring_mask;
+            return (self.scroll_offset + offset) & self.ring_mask;
         }
 
         /// The cells that can be shown: each scrollback row, oldest first,
@@ -407,7 +438,7 @@ pub fn Screen(comptime option: Option) type {
                 const history: usize = if (comptime is_scrollback_used) s.scrollback_used else 0;
                 if (it.index >= history + s.active_rows) return null;
                 const phys = if (it.index < history)
-                    (s.scroll_offset + ring_rows - history + it.index) & ring_mask
+                    (s.scroll_offset + s.ring_rows - history + it.index) & s.ring_mask
                 else
                     s.physRow(it.index - history);
                 it.index += 1;
@@ -438,9 +469,9 @@ pub fn Screen(comptime option: Option) type {
                 //
                 // scroll_offset - viewport_offset + r (mod ring_rows)
                 return (self.scroll_offset +
-                    ring_rows -
+                    self.ring_rows -
                     viewport_offset +
-                    r) & ring_mask;
+                    r) & self.ring_mask;
             }
 
             // This subtraction is safe because the branch above handled
@@ -1320,7 +1351,7 @@ pub fn Screen(comptime option: Option) type {
 
                 // Negative anchors bypass row_map because scrollback is in
                 // fixed physical ring order.
-                const phys = (self.scroll_offset -% back) & ring_mask;
+                const phys = (self.scroll_offset -% back) & self.ring_mask;
                 return self.cells[phys * max_cols ..][0..max_cols];
             } else {
                 unreachable;
@@ -1546,7 +1577,7 @@ pub fn Screen(comptime option: Option) type {
                 }
 
                 // Save the row at start's physical slot.
-                const start_phys = wrapAdd(self.scroll_offset, start);
+                const start_phys = self.wrapAdd(self.scroll_offset, start);
 
                 @memcpy(
                     &scratch,
@@ -1567,7 +1598,7 @@ pub fn Screen(comptime option: Option) type {
                     std.debug.assert(src_logical >= lo);
                     std.debug.assert(src_logical < end);
 
-                    const dst_phys = wrapAdd(self.scroll_offset, i);
+                    const dst_phys = self.wrapAdd(self.scroll_offset, i);
 
                     if (src_logical == start) {
                         // Close the cycle with the saved first row.
@@ -1579,7 +1610,7 @@ pub fn Screen(comptime option: Option) type {
                         break;
                     }
 
-                    const src_phys = wrapAdd(self.scroll_offset, src_logical);
+                    const src_phys = self.wrapAdd(self.scroll_offset, src_logical);
                     @memcpy(
                         self.cells[dst_phys * max_cols ..][0..max_cols],
                         self.cells[src_phys * max_cols ..][0..max_cols],
@@ -1627,12 +1658,12 @@ pub fn Screen(comptime option: Option) type {
 
             if (is_full_screen) {
                 std.debug.assert(self.active_rows <= max_rows);
-                std.debug.assert(self.scroll_offset < ring_rows);
+                std.debug.assert(self.scroll_offset < self.ring_rows);
                 std.debug.assert(count <= self.active_rows);
 
                 self.canonicalizeRowMap();
 
-                const next_scroll_offset = wrapAdd(
+                const next_scroll_offset = self.wrapAdd(
                     @as(usize, self.scroll_offset),
                     count,
                 );
@@ -1649,29 +1680,33 @@ pub fn Screen(comptime option: Option) type {
                 //   next_scroll_offset + active_rows - count
                 //       = old_scroll_offset + count + active_rows - count
                 //       = old_scroll_offset + active_rows
-                const phys_start = wrapAdd(
+                const phys_start = self.wrapAdd(
                     next_scroll_offset,
                     self.active_rows - count,
                 );
                 const phys_end_total = phys_start + count;
+                const rows: usize = self.ring_rows;
+                const mask: usize = self.ring_mask;
 
                 var r = phys_start;
                 for (0..count) |_| {
                     self.clearPhysRow(r, blank);
-                    r = (r + 1) & ring_mask;
+                    r = (r + 1) & mask;
                 }
 
-                if (phys_end_total <= ring_rows) {
+                if (phys_end_total <= rows) {
                     for (self.line_attrs[phys_start .. phys_start + count]) |*a| a.* = .normal;
                 } else {
-                    for (self.line_attrs[phys_start..ring_rows]) |*a| a.* = .normal;
-                    for (self.line_attrs[0 .. phys_end_total - ring_rows]) |*a| a.* = .normal;
+                    for (self.line_attrs[phys_start..rows]) |*a| a.* = .normal;
+                    for (self.line_attrs[0 .. phys_end_total - rows]) |*a| a.* = .normal;
                 }
 
                 if (comptime is_scrollback_used) {
-                    self.scrollback_used = @min(self.scrollback_used + count, max_scrollback);
-                    if (self.viewport_offset > 0) {
-                        self.viewport_offset = @min(self.viewport_offset + @as(u32, @intCast(count)), self.scrollback_used);
+                    if (self.max_scrollback_rows > 0) {
+                        self.scrollback_used = @min(self.scrollback_used + count, self.max_scrollback_rows);
+                        if (self.viewport_offset > 0) {
+                            self.viewport_offset = @min(self.viewport_offset + @as(u32, @intCast(count)), self.scrollback_used);
+                        }
                     }
                 }
 
@@ -1920,11 +1955,13 @@ pub fn Screen(comptime option: Option) type {
                     if (self.cursor.row >= new_rows) {
                         const scroll_count = self.cursor.row - (new_rows - 1);
                         // Advance scroll_offset to scroll the viewport down
-                        self.scroll_offset = @intCast(wrapAdd(self.scroll_offset, scroll_count));
+                        self.scroll_offset = @intCast(self.wrapAdd(self.scroll_offset, scroll_count));
                         self.total_lines_scrolled += @intCast(scroll_count);
 
                         if (comptime is_scrollback_used) {
-                            self.scrollback_used = @min(self.scrollback_used + scroll_count, max_scrollback);
+                            if (self.max_scrollback_rows > 0) {
+                                self.scrollback_used = @min(self.scrollback_used + scroll_count, self.max_scrollback_rows);
+                            }
                         }
 
                         self.cursor.row = @intCast(new_rows - 1);
@@ -1936,7 +1973,7 @@ pub fn Screen(comptime option: Option) type {
                     if (comptime is_scrollback_used) {
                         pull = @min(new_rows - old_rows, self.scrollback_used);
                         if (pull > 0) {
-                            self.scroll_offset = @intCast((self.scroll_offset + ring_rows - pull) & ring_mask);
+                            self.scroll_offset = @intCast((self.scroll_offset + self.ring_rows - pull) & self.ring_mask);
                             self.scrollback_used -= @intCast(pull);
                             // Less history now: keep the view inside it.
                             self.viewport_offset = @min(self.viewport_offset, self.scrollback_used);
@@ -2001,6 +2038,7 @@ pub fn Screen(comptime option: Option) type {
             // alternate screen is never reflowed: `Terminal.resize` calls
             // `setActive` for it, since TUI apps repaint their own grid.
             if (comptime !is_scrollback_used) return;
+            if (self.max_scrollback_rows == 0) return;
 
             // No-op if columns haven't changed or dimensions are empty
             if (new_cols == self.active_cols) return;
@@ -2009,6 +2047,8 @@ pub fn Screen(comptime option: Option) type {
             if (new_rows > max_rows or new_cols > max_cols) return;
 
             const scratch = self.scratch_cells;
+            const rows: usize = self.ring_rows;
+            const mask: usize = self.ring_mask;
 
             // Identify active content boundary and cursor source positions
             // Trailing unwritten empty rows below the cursor must NOT be reflowed as content,
@@ -2058,7 +2098,7 @@ pub fn Screen(comptime option: Option) type {
             for (0..total_valid_rows) |stream_idx| {
                 const is_history = stream_idx < self.scrollback_used;
                 const src_phys = if (is_history)
-                    (self.scroll_offset + ring_rows - self.scrollback_used + stream_idx) & ring_mask
+                    (self.scroll_offset + rows - self.scrollback_used + stream_idx) & mask
                 else
                     self.physRow(stream_idx - self.scrollback_used);
                 const src_row_cells = self.cells[src_phys * max_cols ..][0..self.active_cols];
@@ -2114,10 +2154,10 @@ pub fn Screen(comptime option: Option) type {
 
                     // Wide character margin check: cannot fit 2-cell character at line end
                     if (is_wide and dst_col == new_cols - 1) {
-                        scratch[(dst_row & ring_mask) * max_cols + dst_col] = Cell{ .kind = .empty, .wrapped = true };
+                        scratch[(dst_row & mask) * max_cols + dst_col] = Cell{ .kind = .empty, .wrapped = true };
                         dst_row += 1;
                         dst_col = 0;
-                        const next_p = dst_row & ring_mask;
+                        const next_p = dst_row & mask;
                         @memset(scratch[next_p * max_cols .. (next_p + 1) * max_cols], Cell{});
                     }
 
@@ -2135,22 +2175,22 @@ pub fn Screen(comptime option: Option) type {
 
                     var cell_to_write = c;
                     cell_to_write.wrapped = false; // reset wrapped flag on interior cells
-                    scratch[(dst_row & ring_mask) * max_cols + dst_col] = cell_to_write;
+                    scratch[(dst_row & mask) * max_cols + dst_col] = cell_to_write;
 
                     if (is_wide) {
                         right_half_row = dst_row;
                         right_half_col = dst_col + 1;
-                        scratch[(dst_row & ring_mask) * max_cols + dst_col + 1] = c.rightHalf();
+                        scratch[(dst_row & mask) * max_cols + dst_col + 1] = c.rightHalf();
                     }
 
                     dst_col += span;
                     if (dst_col >= new_cols) {
                         const has_more = (src_col + span < valid_cols) or is_soft_wrap;
                         if (has_more) {
-                            scratch[(dst_row & ring_mask) * max_cols + (new_cols - 1)].wrapped = true;
+                            scratch[(dst_row & mask) * max_cols + (new_cols - 1)].wrapped = true;
                             dst_row += 1;
                             dst_col = 0;
-                            const next_p = dst_row & ring_mask;
+                            const next_p = dst_row & mask;
                             @memset(scratch[next_p * max_cols .. (next_p + 1) * max_cols], Cell{});
                         }
                     }
@@ -2172,7 +2212,7 @@ pub fn Screen(comptime option: Option) type {
                     if (dst_col > 0 or valid_cols == 0) {
                         dst_row += 1;
                         dst_col = 0;
-                        const next_p = dst_row & ring_mask;
+                        const next_p = dst_row & mask;
                         @memset(scratch[next_p * max_cols .. (next_p + 1) * max_cols], Cell{});
                     }
                 }
@@ -2196,9 +2236,9 @@ pub fn Screen(comptime option: Option) type {
                 // Bottom new_rows belong to active screen; excess goes into scrollback
                 const active_start_row = total_emitted_rows - new_rows;
                 const hist_count = active_start_row;
-                const kept_history: usize = @min(hist_count, max_scrollback);
+                const kept_history: usize = @min(hist_count, self.max_scrollback_rows);
                 self.scrollback_used = @intCast(kept_history);
-                self.scroll_offset = @intCast(active_start_row & ring_mask);
+                self.scroll_offset = @intCast(active_start_row & mask);
                 self.total_lines_scrolled = @intCast(kept_history);
                 self.cursor.row = @intCast(new_cursor_row -| active_start_row);
                 self.saved_cursor.row = @intCast(new_saved_row -| active_start_row);
@@ -2226,8 +2266,8 @@ pub fn Screen(comptime option: Option) type {
             self.viewport_offset = 0;
 
             self.row_map_is_identity = true;
-            for (0..ring_rows) |i| self.row_map[i] = @intCast(i);
-            @memset(&self.line_attrs, .normal);
+            for (0..rows) |i| self.row_map[i] = @intCast(i);
+            @memset(self.line_attrs[0..rows], .normal);
             self.cached_row = max_u16;
             self.dirty_rows = .full;
             self.bump();
@@ -3023,7 +3063,7 @@ pub fn Screen(comptime option: Option) type {
             self.row_map_lo = 0;
             self.row_map_hi = 0;
 
-            @memset(&self.line_attrs, .normal);
+            @memset(self.line_attrs[0..self.ring_rows], .normal);
             @memset(self.cells[0 .. @as(usize, self.active_rows) * max_cols], Cell{});
             self.scroll_offset = 0;
             // Every cell and the pen are default now.
