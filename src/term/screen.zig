@@ -325,11 +325,12 @@ pub fn Screen(comptime option: Option) type {
             @memset(cells, Cell{});
             errdefer gpa.free(cells);
 
-            const scratch_cells = if (comptime is_scrollback_used) blk: {
-                const sc = try gpa.alignedAlloc(Cell, .@"64", ring_rows * max_cols);
-                @memset(sc, Cell{});
-                break :blk sc;
-            } else {};
+            const scratch_cells = if (comptime is_scrollback_used)
+                // `reflowBuffer` lazily zeroes each row it emits into `scratch`,
+                // so leaving these pages untouched keeps the 7 MiB ring virtual
+                // until a column-width reflow actually happens.
+                try gpa.alignedAlloc(Cell, .@"64", ring_rows * max_cols)
+            else {};
             errdefer if (comptime is_scrollback_used) gpa.free(scratch_cells);
 
             var row_map = try gpa.alloc(u16, ring_rows);

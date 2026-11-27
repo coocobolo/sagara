@@ -6715,3 +6715,58 @@ test "internGrapheme: hash collision does not alias another cluster" {
     try expectClusterAt(&s, 0, 0, &.{ 'a', 0x0301 });
     try expectClusterAt(&s, 0, 1, &b);
 }
+
+test "reflowBuffer: produces identical output when scratch_cells starts poisoned" {
+    const alloc = testing.allocator;
+    var poisoned = try primaryScreen(alloc);
+    defer poisoned.deinit(alloc);
+    var clean = try primaryScreen(alloc);
+    defer clean.deinit(alloc);
+
+    poisoned.setActive(8, 12);
+    clean.setActive(8, 12);
+
+    // Poison every byte of scratch_cells to prove reflow never reads uninitialized slots.
+    @memset(std.mem.sliceAsBytes(poisoned.scratch_cells), 0xAA);
+    @memset(clean.scratch_cells, Cell{});
+
+    const lines = [_][]const u8{
+        "abcdefghij",
+        "1234567890",
+        "short",
+    };
+    for (lines, 0..) |line, r| {
+        for (line, 0..) |ch, c| {
+            const cell: Cell = .{ .codepoint = ch, .kind = .narrow };
+            poisoned.setCell(r, c, cell);
+            clean.setCell(r, c, cell);
+        }
+    }
+    poisoned.cursor.row = 2;
+    poisoned.cursor.col = 5;
+    clean.cursor.row = 2;
+    clean.cursor.col = 5;
+    poisoned.scrollUp(1);
+    clean.scrollUp(1);
+
+    // Narrow -> wide exercises both wrapping into scrollback and unwrapping.
+    poisoned.reflowBuffer(8, 5);
+    clean.reflowBuffer(8, 5);
+    poisoned.setActive(8, 5);
+    clean.setActive(8, 5);
+
+    @memset(std.mem.sliceAsBytes(poisoned.scratch_cells), 0xAA);
+    poisoned.reflowBuffer(8, 10);
+    clean.reflowBuffer(8, 10);
+    poisoned.setActive(8, 10);
+    clean.setActive(8, 10);
+
+    try testing.expectEqual(clean.scrollback_used, poisoned.scrollback_used);
+    try testing.expectEqual(clean.cursor.row, poisoned.cursor.row);
+    try testing.expectEqual(clean.cursor.col, poisoned.cursor.col);
+    for (0..clean.active_rows) |r| {
+        for (0..clean.active_cols) |c| {
+            try testing.expectEqual(clean.cellAt(r, c), poisoned.cellAt(r, c));
+        }
+    }
+}
