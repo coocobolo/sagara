@@ -19,6 +19,7 @@ pub const ShellSpec = struct {
     arguments: []const [:0]const u8 = &.{},
     working_directory: ?[:0]const u8 = null,
 
+    /// Returns true when no custom program, arguments, or working directory are configured.
     pub fn isDefault(self: ShellSpec) bool {
         return self.program == null and self.arguments.len == 0 and self.working_directory == null;
     }

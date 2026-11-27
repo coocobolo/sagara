@@ -24,22 +24,26 @@ comptime {
     std.debug.assert(@sizeOf(Overlay) == 24);
 }
 
+/// Lifecycle state of the non-locking focus-break animation overlay.
 pub const BreakOverlay = enum(u8) {
     idle,
     active,
     dismissed,
 };
 
+/// Active fullscreen wellbeing overlay surface mode.
 pub const Mode = enum(u8) {
     none,
     card_lock,
     ascii_lock,
     ascii_reminder,
 
+    /// Returns true when the fullscreen ASCII animation layer should render.
     pub fn showsAscii(self: Mode) bool {
         return self == .ascii_lock or self == .ascii_reminder;
     }
 
+    /// Returns true when any fullscreen wellbeing surface is active.
     pub fn showsLockSurface(self: Mode) bool {
         return self != .none;
     }
@@ -68,6 +72,7 @@ pub fn syncFocusPhase(
     self.last_focus_phase = phase;
 }
 
+/// Pure mode resolution from lock, alert, break, focus, and display policy flags.
 pub fn resolveMode(
     wellbeing_enabled: bool,
     input_locked: bool,
@@ -124,6 +129,7 @@ pub fn progress(self: *const Overlay, wb: *const Wellbeing) f32 {
     return 0.0;
 }
 
+/// Returns the milliseconds between animation frames for `fps` (clamped to >= 1).
 pub fn frameIntervalMs(fps: u8) u32 {
     return @divTrunc(1000, @as(u32, @max(@as(u8, 1), fps)));
 }
@@ -177,6 +183,7 @@ pub fn wakeMs(
     return @max(@as(u64, 1), rem);
 }
 
+/// Returns the elapsed animation clock in seconds.
 pub fn timeSeconds(self: *const Overlay) f32 {
     return @as(f32, @floatFromInt(self.time_ms)) / 1000.0;
 }
