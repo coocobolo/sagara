@@ -148,6 +148,65 @@ pub fn feedByte(self: *InputEngine, sink: anytype, byte: u8) void {
     }
 }
 
+/// Feeds a leading run of high bytes (`>= 0x80`) from `bytes` through the
+/// UTF-8 decoder and writes completed code points to `sink`. Returns the
+/// number of bytes consumed (stopping at the first ASCII byte or `bytes.len`).
+///
+/// Decodes complete, valid 2-, 3-, and 4-byte UTF-8 sequences directly when
+/// not mid-sequence; any partial, split, or ill-formed byte falls back to
+/// `feedByte` so maximal-subpart U+FFFD semantics stay identical.
+pub fn feedHighBytes(self: *InputEngine, sink: anytype, bytes: []const u8) usize {
+    var j: usize = 0;
+    while (j < bytes.len and bytes[j] >= 0x80) {
+        if (!self.inSequence()) {
+            const b0 = bytes[j];
+            if (b0 >= 0xC2 and b0 <= 0xDF) {
+                if (j + 1 < bytes.len) {
+                    const b1 = bytes[j + 1];
+                    if ((b1 & 0xC0) == 0x80) {
+                        const cp: u21 = (@as(u21, b0 & 0x1F) << 6) | (b1 & 0x3F);
+                        self.feedCodepoint(sink, cp);
+                        j += 2;
+                        continue;
+                    }
+                }
+            } else if (b0 >= 0xE0 and b0 <= 0xEF) {
+                if (j + 2 < bytes.len) {
+                    const b1 = bytes[j + 1];
+                    const b2 = bytes[j + 2];
+                    if ((b1 & 0xC0) == 0x80 and (b2 & 0xC0) == 0x80 and
+                        !(b0 == 0xE0 and b1 < 0xA0) and
+                        !(b0 == 0xED and b1 >= 0xA0))
+                    {
+                        const cp: u21 = (@as(u21, b0 & 0x0F) << 12) | (@as(u21, b1 & 0x3F) << 6) | (b2 & 0x3F);
+                        self.feedCodepoint(sink, cp);
+                        j += 3;
+                        continue;
+                    }
+                }
+            } else if (b0 >= 0xF0 and b0 <= 0xF4) {
+                if (j + 3 < bytes.len) {
+                    const b1 = bytes[j + 1];
+                    const b2 = bytes[j + 2];
+                    const b3 = bytes[j + 3];
+                    if ((b1 & 0xC0) == 0x80 and (b2 & 0xC0) == 0x80 and (b3 & 0xC0) == 0x80 and
+                        !(b0 == 0xF0 and b1 < 0x90) and
+                        !(b0 == 0xF4 and b1 >= 0x90))
+                    {
+                        const cp: u21 = (@as(u21, b0 & 0x07) << 18) | (@as(u21, b1 & 0x3F) << 12) | (@as(u21, b2 & 0x3F) << 6) | (b3 & 0x3F);
+                        self.feedCodepoint(sink, cp);
+                        j += 4;
+                        continue;
+                    }
+                }
+            }
+        }
+        self.feedByte(sink, bytes[j]);
+        j += 1;
+    }
+    return j;
+}
+
 /// Writes the pending cluster to `sink` and ends it. Call before anything
 /// that moves the cursor or otherwise acts on the screen.
 pub fn flush(self: *InputEngine, sink: anytype) void {
@@ -209,10 +268,11 @@ fn feedCodepoint(self: *InputEngine, sink: anytype, cp: u21) void {
     if (self.grapheme_breaker) |*gb| {
         if (gb.isBreak(cp)) {
             // Cluster boundary: flush the accumulated cluster, start a new one.
+            // `gb.isBreak(cp)` already updated `gb` to the exact post-`cp`
+            // state (`prev_prop`, `rule`, `gb11_state`), so no re-init needed.
             self.flushGrapheme(sink);
             self.grapheme_buf[0] = cp;
             self.grapheme_len = 1;
-            self.grapheme_breaker = grapheme.Breaker.init(cp);
         } else if (self.grapheme_len < self.grapheme_buf.len) {
             self.grapheme_buf[self.grapheme_len] = cp;
             self.grapheme_len += 1;

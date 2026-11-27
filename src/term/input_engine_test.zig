@@ -227,3 +227,21 @@ test "grapheme: emoji ZWJ sequence is wide" {
     try testing.expectEqual(@as(usize, 1), sink.len);
     try testing.expectEqual(FakeSink.Put{ .cp = 0x1F468, .kind = .wide_left, .len = 5 }, sink.puts()[0]);
 }
+
+test "feedHighBytes: 2/3/4-byte valid runs, ASCII stop, and ill-formed fallback" {
+    var engine: InputEngine = .init(.narrow);
+    var sink: FakeSink = .{};
+
+    // Valid 2-byte (é), 3-byte (中), 4-byte (😀), then stops at ASCII 'x'.
+    const sample = "\xC3\xA9\xE4\xB8\xAD\xF0\x9F\x98\x80x";
+    const consumed = engine.feedHighBytes(&sink, sample);
+    try testing.expectEqual(sample.len - 1, consumed);
+    engine.finish(&sink);
+    try expectCps(&sink, &.{ 0xE9, 0x4E2D, 0x1F600 });
+
+    // Overlong 3-byte, surrogate, and >U+10FFFF fall back to maximal-subpart U+FFFD.
+    sink = .{};
+    _ = engine.feedHighBytes(&sink, "\xE0\x80\xAF\xED\xA0\x80\xF4\x90\x80\x80");
+    engine.finish(&sink);
+    try expectCps(&sink, &.{ fffd, fffd, fffd, fffd, fffd, fffd, fffd, fffd, fffd, fffd });
+}
