@@ -9,7 +9,6 @@ const Window = @import("platform/Window.zig");
 const Blur = @import("renderer/root.zig").Blur;
 const Cursor = @import("renderer/Cursor.zig");
 
-const PeriodicTimer = App.PeriodicTimer;
 const PointerVisibility = App.PointerVisibility;
 const resolvePointerShape = App.resolvePointerShape;
 
@@ -92,21 +91,6 @@ test "resolvePointerShape: kit overlays, modals, scrollbar, links and mouse repo
     try testing.expectEqual(Window.PointerShape.hand, resolvePointerShape(null, false, false, true, false, true));
     try testing.expectEqual(Window.PointerShape.arrow, resolvePointerShape(null, true, false, false, false, true));
     try testing.expectEqual(Window.PointerShape.arrow, resolvePointerShape(null, false, true, false, false, true));
-}
-
-test "PeriodicTimer.setPeriod: shrinking period clamps elapsed_ms without underflow" {
-    const testing = std.testing;
-    var timer: PeriodicTimer = .{ .period_ms = 1000 };
-    try testing.expectEqual(@as(u64, 0), timer.tick(850));
-    try testing.expectEqual(@as(u64, 150), timer.remaining());
-
-    timer.setPeriod(200);
-    try testing.expectEqual(@as(u64, 50), timer.elapsed_ms);
-    try testing.expectEqual(@as(u64, 150), timer.remaining());
-
-    timer.setPeriod(0);
-    try testing.expectEqual(@as(u64, 0), timer.elapsed_ms);
-    try testing.expectEqual(std.math.maxInt(u64), timer.remaining());
 }
 
 test "gridLayout and cellPosAt: inner padding scales, shrinks on tiny windows, and offsets hit-testing" {

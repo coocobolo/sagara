@@ -23,6 +23,7 @@ const system = posix.system;
 
 const rex = @import("root.zig");
 pub const KitOverlay = @import("KitOverlay.zig");
+const Pacing = @import("Pacing.zig");
 const alert_dialog = @import("kit/alert_dialog.zig");
 const icons = @import("kit/icons.zig");
 
@@ -85,7 +86,6 @@ const Config = rex.config.Config;
 const Loaded = rex.config.Loaded;
 const diagnostics = rex.config.diagnostics;
 
-/// Half period of SGR 6 rapid blink, in ms.
 /// How long a synchronized update (DEC mode 2026) may hold frames back.
 const sync_output_timeout_ms = 150;
 
@@ -220,24 +220,14 @@ content_scale: f32,
 /// or from the event loop when no size change follows.
 content_scale_pending: ?f32 = null,
 
-needs_redraw: bool = true,
-renderer_dirty: bool = false,
 quit_confirmed: bool = false,
 skip_next_char: bool = false,
 dialog_kind: DialogKind = .none,
 clipboard_session: ClipboardSession = .{},
 pending_clipboard: PendingClipboard = .none,
 
-// Blink state
-blink_on: bool = true,
-blink_rapid_on: bool = true,
-blink: PeriodicTimer,
-blink_rapid: PeriodicTimer,
-
-// Frame timing, focus and size tracking
-last_frame: std.Io.Clock.Timestamp,
-/// Draws a due frame just before vblank. Idle turns leave it unused.
-frame_latch: FrameLatch = .{},
+// Frame pacing, blink timers, focus and size tracking
+pacing: Pacing,
 window_focused: bool = true,
 /// The last wellbeing sync error, so a failure that repeats every second is
 /// reported once and its end is reported too; null while syncs succeed.
@@ -253,38 +243,6 @@ clipboard_buf: *[terminal_option.max_clipboard_bytes + 1]u8,
 dirs: rex.dirs.Application,
 /// How rex was started, for when /proc/self/exe cannot be read.
 argv0: []const u8,
-
-/// Counts whole `period_ms` periods as time passes. A period of 0
-/// disables the timer: it never fires and sets no deadline.
-pub const PeriodicTimer = struct {
-    period_ms: u64,
-    elapsed_ms: u64 = 0,
-
-    /// Adds `dt_ms` and returns how many periods ended.
-    pub fn tick(self: *PeriodicTimer, dt_ms: u64) u64 {
-        if (self.period_ms == 0) return 0;
-        const total = self.elapsed_ms + dt_ms;
-        self.elapsed_ms = total % self.period_ms;
-        return total / self.period_ms;
-    }
-
-    /// Milliseconds until the current period ends, or the largest u64
-    /// when the timer is disabled.
-    pub fn remaining(self: *const PeriodicTimer) u64 {
-        if (self.period_ms == 0) return std.math.maxInt(u64);
-        return self.period_ms - self.elapsed_ms;
-    }
-
-    /// Updates `period_ms`, clamping `elapsed_ms` so `remaining` never underflows.
-    pub fn setPeriod(self: *PeriodicTimer, period_ms: u64) void {
-        self.period_ms = period_ms;
-        if (period_ms == 0) {
-            self.elapsed_ms = 0;
-        } else if (self.elapsed_ms >= period_ms) {
-            self.elapsed_ms %= period_ms;
-        }
-    }
-};
 
 pub const PointerVisibility = union(enum) {
     visible: Visible,
@@ -408,159 +366,6 @@ pub fn resolvePointerShape(
     if (mouse_reporting and !shift_held) return .arrow;
     return .text;
 }
-
-/// Picks the moment to draw so `swapBuffers` blocks for about `margin_ns`
-/// instead of a whole refresh. `next_vblank_ns == 0` means the next vblank
-/// is not known: startup, an idle gap, or a swap that did not wait.
-const FrameLatch = struct {
-    /// Nanoseconds between refreshes. Starts at the monitor's rate (`init`)
-    /// and follows the gap between two swaps that waited for consecutive
-    /// vblanks (`observe`).
-    period_ns: u64 = 1_000_000_000 / fallback_hz,
-    /// How long the swap should still block after the draw is submitted.
-    margin_ns: u64 = 1_500_000,
-    /// Recent build and draw time, kept so the wait ends early enough to
-    /// finish the frame inside the margin.
-    render_ns: u64 = 300_000,
-    /// Awake-clock time of the next vblank, or 0 when it is not known.
-    next_vblank_ns: u64 = 0,
-    /// Last swap return that waited for a vblank, or 0.
-    last_vblank_ns: u64 = 0,
-    /// Added to the vblank estimated from the last blocking swap. Positive
-    /// draws later. A swap that returns without waiting drives this down,
-    /// and the next frame is drawn at once so its block can reanchor.
-    shift_ns: i64 = 0,
-    /// This draw was aimed at `next_vblank_ns`. Cleared once the swap is
-    /// observed, including when the frame had nothing dirty to swap.
-    used_prediction: bool = false,
-
-    /// A gap outside the range around `period_ns` (2-50 ms), kept until a
-    /// second one agrees with it; then it replaces the period. 0 when none.
-    /// Lets a wrong start (the window is not on the primary monitor, or
-    /// moved) correct itself.
-    candidate_ns: u64 = 0,
-
-    /// Used when the monitor's refresh rate is unknown.
-    const fallback_hz = 60;
-    /// Refresh periods considered real: 500 Hz to 20 Hz.
-    const min_period_ns = 2_000_000;
-    const max_period_ns = 50_000_000;
-
-    /// A latch for a display refreshing at `refresh_hz`, or at 60 Hz when
-    /// that is unknown. The period adapts to the measured swaps either way.
-    fn init(refresh_hz: ?u32) FrameLatch {
-        const hz: u64 = refresh_hz orelse fallback_hz;
-        return .{ .period_ns = 1_000_000_000 / @max(hz, 1) };
-    }
-
-    fn leadNs(self: *const FrameLatch) u64 {
-        return self.margin_ns +| self.render_ns;
-    }
-
-    /// The stored vblank is still the upcoming refresh. Two periods covers
-    /// a late aim. A longer gap is an idle stretch, and sleeping toward it
-    /// would delay a key.
-    fn pending(self: *const FrameLatch, now_ns: u64) bool {
-        const vb = self.next_vblank_ns;
-        if (vb == 0 or now_ns >= vb) return false;
-        return vb - now_ns <= self.period_ns *| 2;
-    }
-
-    /// Nanoseconds to sleep before drawing. Zero means draw now: the vblank
-    /// is unknown, already inside the lead, or left over from an idle gap.
-    fn sleepNs(self: *const FrameLatch, now_ns: u64) u64 {
-        if (!self.pending(now_ns)) return 0;
-        const until_vb = self.next_vblank_ns - now_ns;
-        const lead = self.leadNs();
-        if (until_vb <= lead) return 0;
-        return until_vb - lead;
-    }
-
-    /// `render_ns` is the build and draw that just finished, before the swap.
-    /// A swap that returns without waiting is not a vblank sample.
-    fn observe(self: *FrameLatch, swap_enter_ns: u64, swap_return_ns: u64, render_ns: u64) void {
-        const predicted = self.used_prediction;
-        self.used_prediction = false;
-        if (swap_return_ns < swap_enter_ns) return;
-        const block = swap_return_ns - swap_enter_ns;
-
-        if (render_ns > 0 and render_ns < 20_000_000) {
-            self.render_ns = (self.render_ns *| 3 +| render_ns) / 4;
-            if (self.render_ns < 200_000) self.render_ns = 200_000;
-        }
-
-        // A real wait is longer than a scheduling hiccup. However long it
-        // was, it ended at a vblank, so it anchors the next one; bounding it
-        // by the current period would lock out a period that started wrong.
-        const trusted = block >= 400_000 and block <= max_period_ns;
-        if (!trusted) {
-            // Aim was past the vblank. Drop it and draw the next frame
-            // immediately: that swap blocks for a refresh and reanchors.
-            // Shifting earlier keeps the following aim on the safe side.
-            if (predicted and block < 400_000) self.bump(-500_000);
-            self.next_vblank_ns = 0;
-            return;
-        }
-
-        // The gap since the last vblank is a sample of the period only when
-        // no vblank passed in between. A swap never waits longer than one
-        // refresh, so a swap that waited at least as long as the time that
-        // went by before it started within one refresh of that vblank, and
-        // ended at the very next one. Frames drawn at typing pace fail this:
-        // their gaps are several refreshes and must not be learned.
-        if (self.last_vblank_ns != 0 and swap_enter_ns >= self.last_vblank_ns) {
-            const idle = swap_enter_ns - self.last_vblank_ns;
-            if (idle <= block) self.samplePeriod(idle + block);
-        }
-        self.last_vblank_ns = swap_return_ns;
-
-        if (predicted and block > self.margin_ns +| 300_000) {
-            const extra = block - self.margin_ns;
-            self.bump(@intCast(@min(extra / 2, 200_000)));
-        } else if (predicted and self.margin_ns > block +| 300_000) {
-            const deficit = self.margin_ns - block;
-            self.bump(-@as(i64, @intCast(@min(deficit / 2, 200_000))));
-        }
-        self.arm(swap_return_ns);
-    }
-
-    /// Folds `gap`, the time between two consecutive vblanks, into
-    /// `period_ns`. Half to one and a half periods refines the average.
-    /// Anything else between 2 and 50 ms means the period is wrong (or the
-    /// swap stalled): it becomes the period only when the next such gap
-    /// agrees within 10%. The period never leaves 2 to 50 ms.
-    fn samplePeriod(self: *FrameLatch, gap: u64) void {
-        if (gap >= self.period_ns / 2 and gap <= self.period_ns + self.period_ns / 2) {
-            self.period_ns = std.math.clamp((self.period_ns *| 7 +| gap) / 8, min_period_ns, max_period_ns);
-            self.candidate_ns = 0;
-            return;
-        }
-        if (gap < min_period_ns or gap > max_period_ns) return;
-        const prev = self.candidate_ns;
-        if (prev != 0 and @max(gap, prev) - @min(gap, prev) <= prev / 10) {
-            self.period_ns = (gap + prev) / 2;
-            self.candidate_ns = 0;
-        } else {
-            self.candidate_ns = gap;
-        }
-    }
-
-    /// Moves `shift_ns` and keeps it inside three milliseconds. A larger
-    /// step walks the aim past the vblank; the swap then stops blocking.
-    fn bump(self: *FrameLatch, delta_ns: i64) void {
-        const sum = self.shift_ns +| delta_ns;
-        self.shift_ns = std.math.clamp(sum, -3_000_000, 3_000_000);
-    }
-
-    fn arm(self: *FrameLatch, swap_return_ns: u64) void {
-        const base = swap_return_ns +| self.period_ns;
-        if (self.shift_ns >= 0) {
-            self.next_vblank_ns = base +| @as(u64, @intCast(self.shift_ns));
-        } else {
-            self.next_vblank_ns = base -| @as(u64, @intCast(-self.shift_ns));
-        }
-    }
-};
 
 fn awakeNs(io: std.Io) u64 {
     return @intCast(std.Io.Clock.Timestamp.now(io, .awake).raw.toNanoseconds());
@@ -823,10 +628,13 @@ pub fn init(
         .latency_path = latency_path,
         .window = win,
         .platform = app_platform,
-        .frame_latch = .init(app_platform.primaryRefreshHz()),
+        .pacing = .init(
+            active_config.cursor.blink_interval_ms,
+            active_config.cursor.rapid_blink_interval_ms,
+            app_platform.primaryRefreshHz(),
+            now,
+        ),
         .background_color = resolved_theme.background.toNormalizedRgba(background_alpha),
-        .blink = .{ .period_ms = active_config.cursor.blink_interval_ms },
-        .blink_rapid = .{ .period_ms = active_config.cursor.rapid_blink_interval_ms },
         .dirs = dirs,
         .argv0 = argv0,
         .allocator = gpa,
@@ -849,7 +657,6 @@ pub fn init(
         .pending_banner = initial_pending_banner,
         .frame_buffer_size = .empty,
         .clipboard_buf = clipboard_buf,
-        .last_frame = now,
         .word_classifier = classifier,
     };
 }
@@ -898,19 +705,9 @@ pub fn deinit(self: *App, gpa: std.mem.Allocator) void {
     self.config_arena.deinit();
 }
 
-pub fn tick(self: *App, dt_ms: u64) bool {
-    var changed = false;
-
-    if ((self.blink.tick(dt_ms) & 1) != 0) {
-        self.blink_on = !self.blink_on;
-        changed = true;
-    }
-
-    if ((self.blink_rapid.tick(dt_ms) & 1) != 0) {
-        self.blink_rapid_on = !self.blink_rapid_on;
-        changed = true;
-    }
-    return changed;
+fn applyEffects(self: *App, effects: Pacing.Effects) void {
+    self.pacing.mark(effects);
+    if (effects.has(.recheck_clipboard)) self.maybeOpenClipboardDialog();
 }
 
 pub fn run(self: *App) !void {
@@ -938,12 +735,12 @@ pub fn run(self: *App) !void {
             self.requestQuit();
         }
         const now = std.Io.Clock.Timestamp.now(self.io, .awake);
-        const dt = self.last_frame.durationTo(now);
-        self.last_frame = now;
-        const dt_ms: u64 = @intCast(dt.raw.toMilliseconds());
+        const dt_ms = self.pacing.advanceClock(now);
         const dt_clamped: u64 = @min(dt_ms, 500);
 
-        const blink_changed = self.tick(dt_clamped);
+        const blink_effects = self.pacing.tick(dt_clamped);
+        const blink_changed = blink_effects.has(.redraw);
+        self.applyEffects(blink_effects);
         var title_updated = false;
 
         const now_real = std.Io.Clock.Timestamp.now(self.io, .real);
@@ -953,12 +750,10 @@ pub fn run(self: *App) !void {
         if (self.renderer.grayscale != wb_res.grayscale or !std.meta.eql(self.renderer.color_tint, wb_res.tint)) {
             self.renderer.grayscale = wb_res.grayscale;
             self.renderer.color_tint = wb_res.tint;
-            self.renderer_dirty = true;
-            self.needs_redraw = true;
+            self.applyEffects(.initMany(&.{ .redraw, .renderer_dirty }));
         }
         if (wb_res.needs_redraw) {
-            self.renderer_dirty = true;
-            self.needs_redraw = true;
+            self.applyEffects(.initMany(&.{ .redraw, .renderer_dirty }));
         }
         self.syncWellbeing(@intCast(now_real.raw.toSeconds()));
         if (wb_res.phase_changed or wb_res.alert != null) self.ringBell();
@@ -970,8 +765,7 @@ pub fn run(self: *App) !void {
             self.config.ui.motion != .none,
             self.config.window.wellbeing_ascii.fps,
         )) {
-            self.renderer_dirty = true;
-            self.needs_redraw = true;
+            self.applyEffects(.initMany(&.{ .redraw, .renderer_dirty }));
         }
 
         var had_data = false;
@@ -980,7 +774,7 @@ pub fn run(self: *App) !void {
 
         if (f.had_data) {
             had_data = true;
-            self.needs_redraw = true;
+            self.applyEffects(.of(.redraw));
         }
 
         if (f.bell) self.ringBell();
@@ -996,7 +790,7 @@ pub fn run(self: *App) !void {
             }) catch |err| {
                 log.err("driver resize failed: {}", .{err});
             };
-            self.needs_redraw = true;
+            self.applyEffects(.of(.redraw));
         }
 
         if (f.hard_reset) {
@@ -1007,7 +801,7 @@ pub fn run(self: *App) !void {
 
         if (f.selection_reset) {
             self.selection = .empty;
-            self.needs_redraw = true;
+            self.applyEffects(.of(.redraw));
         }
 
         if (f.clipboard) self.handleClipboard();
@@ -1034,13 +828,12 @@ pub fn run(self: *App) !void {
         if (self.kit) |kit| {
             // The real time: a toast whose wakeup is seconds away must not
             // have that sleep clamped, or it would stay several times as long.
-            if (kit.tick(dt_ms)) self.needs_redraw = true;
+            if (kit.tick(dt_ms)) self.applyEffects(.of(.redraw));
             self.syncWellbeingKit(false);
         }
         self.tickPointerIdle(dt_ms);
         if (self.renderer.tick(dt_clamped)) {
-            self.renderer_dirty = true;
-            self.needs_redraw = true;
+            self.applyEffects(.initMany(&.{ .redraw, .renderer_dirty }));
         }
 
         if (is_posix and sighup_pending.swap(false, .acq_rel)) {
@@ -1053,12 +846,12 @@ pub fn run(self: *App) !void {
             }
         }
 
-        if (had_data or blink_changed or self.needs_redraw or self.driver.hasNewFrame()) {
+        if (had_data or self.pacing.hasRedraw() or self.driver.hasNewFrame()) {
             // Events keep flowing while this sleeps, so a key is queued and
             // its echo can be published before the draw latches the frame.
             self.waitUntilFrame();
             if (latency_trace.enabled) self.latency.?.setCause(blink_changed, title_updated);
-            self.needs_redraw = false;
+            _ = self.pacing.consumeRedraw();
             _ = try self.renderFrame();
         }
 
@@ -1148,7 +941,7 @@ fn updatePointerShape(self: *App, shift_held: bool) void {
     if (link != self.link_hint_id or hint_visible != self.link_hint_visible) {
         self.link_hint_id = link;
         self.link_hint_visible = hint_visible;
-        self.needs_redraw = true;
+        self.applyEffects(.of(.redraw));
     }
     const shape = resolvePointerShape(
         kit_pointer,
@@ -1198,8 +991,8 @@ fn renderFrame(self: *App) !bool {
         current_frame,
         atlas,
         &self.rasterizer,
-        self.blink_on,
-        self.blink_rapid_on,
+        self.pacing.blink_on,
+        self.pacing.blink_rapid_on,
         selection_state,
         null,
     );
@@ -1270,11 +1063,11 @@ fn renderFrame(self: *App) !bool {
         self.platform.isKeyDown(self.window, .right_shift);
     self.updatePointerShape(shift_held);
 
-    if (!frame.dirty.any() and !self.renderer_dirty) {
-        self.frame_latch.used_prediction = false;
+    if (!frame.dirty.any() and !self.pacing.hasRendererDirty()) {
+        self.pacing.cancelPrediction();
         return false;
     }
-    self.renderer_dirty = false;
+    _ = self.pacing.consumeRendererDirty();
 
     if (latency_trace.enabled) self.latency.?.frameBuilt(latency_trace.now(self.io));
 
@@ -1286,7 +1079,7 @@ fn renderFrame(self: *App) !bool {
         self.background_color,
         self.window_focused,
         if (selection_state) |state| state.bg else null,
-        .{ .blink_on = self.blink_on, .blink_rapid_on = self.blink_rapid_on },
+        .{ .blink_on = self.pacing.blink_on, .blink_rapid_on = self.pacing.blink_rapid_on },
     );
     if (ascii_ready) {
         if (self.ascii_overlay) |ao| ao.draw(atlas, dimension.width, dimension.height);
@@ -1298,7 +1091,7 @@ fn renderFrame(self: *App) !bool {
     const swap_enter = awakeNs(self.io);
     self.window.swapBuffers();
     const swap_return = awakeNs(self.io);
-    self.frame_latch.observe(swap_enter, swap_return, swap_enter -| render_enter);
+    self.pacing.observeSwap(swap_enter, swap_return, swap_enter -| render_enter);
     if (latency_trace.enabled and swapped_seq != 0) {
         self.latency.?.stamp(swapped_seq, .swapped, latency_trace.now(self.io));
     }
@@ -1333,11 +1126,11 @@ fn drainPlatformEvents(self: *App) void {
 /// wait early. The last 1.5 ms is polled in short slices so a key and its
 /// character are delivered while the echo can still publish.
 fn waitUntilFrame(self: *App) void {
-    self.frame_latch.used_prediction = self.frame_latch.pending(awakeNs(self.io));
+    self.pacing.beginWait(awakeNs(self.io));
     self.platform.pollEvents();
     self.drainPlatformEvents();
     while (true) {
-        const sleep = self.frame_latch.sleepNs(awakeNs(self.io));
+        const sleep = self.pacing.sleepNs(awakeNs(self.io));
         if (sleep == 0) break;
         const slice: i96 = @intCast(if (sleep > 1_500_000) sleep - 1_500_000 else @min(sleep, 250_000));
         std.Io.sleep(self.io, .fromNanoseconds(slice), .awake) catch |err| switch (err) {
@@ -1362,18 +1155,12 @@ fn waitForNextEvent(self: *App, had_data: bool) void {
     const animating = alert.kind != .none and alert.remaining_s > 0 and alert.show_animation and alert.animation != .none;
     const lock_active = self.wellbeing_state.input_locked and self.wellbeing_state.option.lock_screen.enabled;
 
-    var ms = @min(
-        self.blink.remaining(),
-        @min(
-            self.blink_rapid.remaining(),
-            @min(
-                self.wellbeing_state.focus_state.msUntilTick(),
-                self.wellbeing_state.msUntilSync(self.wallMs()),
-            ),
-        ),
+    var other_ms = @min(
+        self.wellbeing_state.focus_state.msUntilTick(),
+        self.wellbeing_state.msUntilSync(self.wallMs()),
     );
-    ms = @min(
-        ms,
+    other_ms = @min(
+        other_ms,
         self.pointer_visibility.wakeMs(
             .{
                 .timeout_ms = self.config.window.mouse_idle_timeout_ms,
@@ -1386,7 +1173,7 @@ fn waitForNextEvent(self: *App, had_data: bool) void {
         ),
     );
     if (self.kit) |kit| {
-        if (kit.wakeMs()) |wake| ms = @min(ms, wake);
+        if (kit.wakeMs()) |wake| other_ms = @min(other_ms, wake);
     }
     const ascii_active = self.wellbeingOverlayMode().showsAscii();
     if (self.ascii_state.wakeMs(
@@ -1395,12 +1182,12 @@ fn waitForNextEvent(self: *App, had_data: bool) void {
         self.config.ui.motion != .none,
         self.config.window.wellbeing_ascii.fps,
     )) |ascii_wake| {
-        ms = @min(ms, ascii_wake);
+        other_ms = @min(other_ms, ascii_wake);
     }
-    if ((lock_active or ascii_active) and alert.remaining_s > 0) ms = @min(ms, 1000);
-    if (animating and !ascii_active) ms = @min(ms, 33);
-    if (self.needs_redraw) ms = @min(ms, 8);
+    if ((lock_active or ascii_active) and alert.remaining_s > 0) other_ms = @min(other_ms, 1000);
+    if (animating and !ascii_active) other_ms = @min(other_ms, 33);
 
+    const ms = self.pacing.nextWakeMs(other_ms);
     self.platform.waitEvents(@as(f64, @floatFromInt(ms)));
     self.drainPlatformEvents();
 }
@@ -1619,7 +1406,7 @@ pub fn handleResize(self: *App, dimension: Dimension(u16)) void {
     self.renderer.setViewport(frame_buffer_width, frame_buffer_height);
 
     self.selection = .empty; // clear selection on resize
-    self.needs_redraw = true;
+    self.applyEffects(.of(.redraw));
 }
 
 fn pasteFromClipboard(self: *App) void {
@@ -1668,7 +1455,7 @@ fn syncWellbeingKit(self: *App, new_alert_fired: bool) void {
     const overlay_mode = self.wellbeingOverlayMode();
     if (overlay_mode.showsLockSurface()) {
         if (self.wellbeing_toast_serial) |serial| {
-            if (kit.dismissToast(serial)) self.needs_redraw = true;
+            if (kit.dismissToast(serial)) self.applyEffects(.of(.redraw));
             self.wellbeing_toast_serial = null;
         }
         const hud_layout: kit_lock_screen.Layout = if (overlay_mode.showsAscii()) .hud else .card;
@@ -1698,7 +1485,7 @@ fn syncWellbeingKit(self: *App, new_alert_fired: bool) void {
                     .steps_total = steps_total,
                     .steps_done = steps_done,
                     .scrim_alpha = 0,
-                })) self.needs_redraw = true;
+                })) self.applyEffects(.of(.redraw));
                 return;
             }
             self.ascii_state.reminder_active = true;
@@ -1725,7 +1512,7 @@ fn syncWellbeingKit(self: *App, new_alert_fired: bool) void {
                 .steps_total = 0,
                 .steps_done = 0,
                 .scrim_alpha = 0,
-            })) self.needs_redraw = true;
+            })) self.applyEffects(.of(.redraw));
             return;
         }
         self.ascii_state.reminder_active = false;
@@ -1778,23 +1565,23 @@ fn syncWellbeingKit(self: *App, new_alert_fired: bool) void {
             .steps_total = wb.focus_state.option.tasks_before_long_break,
             .steps_done = wb.focus_state.tasks_in_cycle,
             .scrim_alpha = dim_byte,
-        })) self.needs_redraw = true;
+        })) self.applyEffects(.of(.redraw));
         return;
     }
 
     if (kit.lockScreenShown()) {
-        if (kit.closeLockScreen()) self.needs_redraw = true;
+        if (kit.closeLockScreen()) self.applyEffects(.of(.redraw));
     }
 
     if (!wb.option.enabled) {
-        if (kit.hideWellbeingWidget()) self.needs_redraw = true;
+        if (kit.hideWellbeingWidget()) self.applyEffects(.of(.redraw));
     } else if (kit.wellbeingWidgetShown()) {
-        if (kit.syncWellbeingWidget(wellbeingWidgetSnapshot(wb))) self.needs_redraw = true;
+        if (kit.syncWellbeingWidget(wellbeingWidgetSnapshot(wb))) self.applyEffects(.of(.redraw));
     }
 
     if (wb.current_alert.kind == .none) {
         if (self.wellbeing_toast_serial) |serial| {
-            if (kit.dismissToast(serial)) self.needs_redraw = true;
+            if (kit.dismissToast(serial)) self.applyEffects(.of(.redraw));
             self.wellbeing_toast_serial = null;
         }
         return;
@@ -1824,7 +1611,7 @@ fn syncWellbeingKit(self: *App, new_alert_fired: bool) void {
             .duration_ms = @max(duration_ms, 1000),
         });
         self.wellbeing_toast_serial = tracked.serial;
-        if (tracked.changed) self.needs_redraw = true;
+        if (tracked.changed) self.applyEffects(.of(.redraw));
     }
 }
 
@@ -1997,7 +1784,7 @@ fn flushDeferredBanner(
 pub fn notifySimple(self: *App, title: []const u8, description: []const u8, kind: kit_toast.Kind) void {
     const kit = self.kit orelse return;
     if (pushFocusedToast(kit, self.window_focused, self.config.window.toast, title, description, kind)) {
-        self.needs_redraw = true;
+        self.applyEffects(.of(.redraw));
     }
 }
 
@@ -2011,14 +1798,14 @@ fn showAlert(self: *App, kind: kit_alert.Kind, title: []const u8, description: [
         title,
         description,
     )) {
-        self.needs_redraw = true;
+        self.applyEffects(.of(.redraw));
     }
 }
 
 /// Surfaces a banner deferred while unfocused when this window gains focus.
 pub fn applyPendingBanner(self: *App) void {
     if (flushDeferredBanner(self.kit, self.window_focused, self.config.window.banner.enabled, &self.pending_banner)) {
-        self.needs_redraw = true;
+        self.applyEffects(.of(.redraw));
     }
 }
 
@@ -2082,7 +1869,7 @@ fn rebuildFont(self: *App, size: u32, scale: f32) bool {
 
     self.font_size = size;
     self.content_scale = scale;
-    self.needs_redraw = true;
+    self.applyEffects(.of(.redraw));
 
     // Reset cached fb size to force handleResize to recompute rows/cols
     self.frame_buffer_size = .empty;
@@ -2175,20 +1962,22 @@ pub fn reloadConfig(self: *App) void {
     self.renderer.setSelectionOption(view_options.selection(self.config.selection));
     self.renderer.setScrollbarOption(view_options.scrollbar(self.config.scrollbar));
     self.renderer.setCursorOption(view_options.cursor(self.config.cursor));
-    self.blink.setPeriod(self.config.cursor.blink_interval_ms);
-    self.blink_rapid.setPeriod(self.config.cursor.rapid_blink_interval_ms);
+    self.pacing.setBlinkPeriods(
+        self.config.cursor.blink_interval_ms,
+        self.config.cursor.rapid_blink_interval_ms,
+    );
     self.updateScrollbarHover();
     if (self.kit) |kit| {
         kit.configure(.fromConfig(self.config.ui, self.config.window));
         if (!self.config.window.banner.enabled) {
             self.pending_banner = null;
-            if (kit.dismissAlert()) self.needs_redraw = true;
+            if (kit.dismissAlert()) self.applyEffects(.of(.redraw));
         } else if (configBanner(&loaded)) |*banner| {
             const req = banner.request();
             self.showAlert(req.kind, req.title, req.description);
         } else {
             self.pending_banner = null;
-            if (kit.dismissAlert()) self.needs_redraw = true;
+            if (kit.dismissAlert()) self.applyEffects(.of(.redraw));
         }
     } else if (!self.config.window.banner.enabled or configBanner(&loaded) == null) {
         self.pending_banner = null;
@@ -2205,7 +1994,7 @@ pub fn reloadConfig(self: *App) void {
         self.window.setDecorated(self.config.window.decorations == .full);
     }
     self.frame_builder.last_generation = null;
-    self.renderer_dirty = true;
+    self.applyEffects(.of(.renderer_dirty));
 
     self.frame_builder.dim_alpha = renderer_mod.Frame.alphaByte(self.config.window.dim_alpha);
     const decoration_option = decoration_config.build(&self.config);
@@ -2250,7 +2039,7 @@ pub fn reloadConfig(self: *App) void {
         log.err("word characters not applied: {}", .{err});
     }
 
-    self.needs_redraw = true;
+    self.applyEffects(.of(.redraw));
     self.notifySimple("Configuration", "Configuration reloaded", .info);
 }
 
@@ -2261,20 +2050,20 @@ fn handleAction(self: *App, action: rex.input.Action) void {
             if (self.selection.phase != .none) {
                 self.copySelectionToClipboard();
                 self.selection = .empty;
-                self.needs_redraw = true;
+                self.applyEffects(.of(.redraw));
             }
         },
         .scroll_up => {
             self.sendViewportInput(.{
                 .viewport_scroll = .{ .lines = -@as(i32, @intCast(self.config.scroll.lines)) },
             });
-            self.needs_redraw = true;
+            self.applyEffects(.of(.redraw));
         },
         .scroll_down => {
             self.sendViewportInput(.{
                 .viewport_scroll = .{ .lines = @as(i32, @intCast(self.config.scroll.lines)) },
             });
-            self.needs_redraw = true;
+            self.applyEffects(.of(.redraw));
         },
         .increase_font_size => {
             const target = (self.font_size_pending orelse self.font_size) +| self.config.font.size_step;
@@ -2311,7 +2100,7 @@ fn handleAction(self: *App, action: rex.input.Action) void {
         },
         .wellbeing_widget => if (self.wellbeing_state.option.enabled) {
             if (self.kit) |kit| {
-                if (kit.toggleWellbeingWidget()) self.needs_redraw = true;
+                if (kit.toggleWellbeingWidget()) self.applyEffects(.of(.redraw));
                 self.syncWellbeingKit(false);
             }
         },
@@ -2333,19 +2122,19 @@ fn handleAction(self: *App, action: rex.input.Action) void {
                 _ = kit.dismissAlert();
                 _ = kit.dialogInput(.dismiss);
             }
-            self.needs_redraw = true;
+            self.applyEffects(.of(.redraw));
             self.syncWellbeingKit(false);
         },
         .toast_dismiss => {
             if (self.kit != null and self.kit.?.dismissOldest()) {
-                self.needs_redraw = true;
+                self.applyEffects(.of(.redraw));
                 self.syncWellbeingKit(false);
             } else if (self.wellbeing_state.current_alert.kind != .none) {
                 self.wellbeing_state.dismissAlert();
-                self.needs_redraw = true;
+                self.applyEffects(.of(.redraw));
                 self.syncWellbeingKit(false);
             } else if (self.kit != null and self.kit.?.dismissAlert()) {
-                self.needs_redraw = true;
+                self.applyEffects(.of(.redraw));
             }
         },
         .toast_activate => {
@@ -2353,10 +2142,10 @@ fn handleAction(self: *App, action: rex.input.Action) void {
             if (self.wellbeing_state.current_alert.kind != .none) {
                 self.wellbeing_state.skipFocus(self.wallMs());
                 self.ringBell();
-                self.needs_redraw = true;
+                self.applyEffects(.of(.redraw));
                 self.syncWellbeingKit(false);
             } else if (dismissed) {
-                self.needs_redraw = true;
+                self.applyEffects(.of(.redraw));
             }
         },
         .reload_config => self.reloadConfig(),
@@ -2433,7 +2222,7 @@ fn snapToLiveView(self: *App) void {
         self.sendViewportInput(.{ .set_viewport_offset = 0 });
     }
 
-    self.needs_redraw = true;
+    self.applyEffects(.of(.redraw));
 }
 
 /// Whether the config names a font. The built-in defaults don't: Rex has no
@@ -2621,7 +2410,7 @@ pub fn requestQuit(self: *App) void {
         self.showPointer();
         self.updatePointerShape(false);
     }
-    self.needs_redraw = true;
+    self.applyEffects(.of(.redraw));
 }
 
 /// The quit prompt's buttons in the kit's dialog, and their indexes.
@@ -2662,7 +2451,7 @@ const DialogKind = enum(u8) {
 /// Applies an outcome of the kit's dialog across quit and clipboard prompts.
 fn applyDialogOutcome(self: *App, outcome: alert_dialog.Outcome) void {
     if (outcome == .quiet) return;
-    self.needs_redraw = true;
+    self.applyEffects(.of(.redraw));
     const prev_kind = self.dialog_kind;
     switch (outcome) {
         .quiet => unreachable,
@@ -2739,7 +2528,7 @@ fn unlockLockScreen(self: *App) void {
     self.ringBell();
     self.syncWellbeingKit(false);
     self.maybeOpenClipboardDialog();
-    self.needs_redraw = true;
+    self.applyEffects(.of(.redraw));
 }
 
 fn dismissWellbeingOverlay(self: *App) void {
@@ -2755,8 +2544,7 @@ fn dismissWellbeingOverlay(self: *App) void {
     self.wellbeing_state.dismissAlert();
     self.syncWellbeingKit(false);
     self.maybeOpenClipboardDialog();
-    self.renderer_dirty = true;
-    self.needs_redraw = true;
+    self.applyEffects(.initMany(&.{ .redraw, .renderer_dirty }));
 }
 
 /// Routes physical key events to active UI modals, overlays, and application keybindings.
@@ -2811,7 +2599,7 @@ fn handleLockScreenKey(self: *App, k: rex.input.Key, mods: rex.input.Modifiers) 
     };
     switch (kit.lockScreenInput(event)) {
         .quiet => {},
-        .redraw => self.needs_redraw = true,
+        .redraw => self.applyEffects(.of(.redraw)),
         .unlocked => self.unlockLockScreen(),
     }
 }
@@ -2855,7 +2643,7 @@ fn onText(self: *App, codepoint: u21) void {
     if (self.dialogTakesInput() or self.wellbeing_state.input_locked) return;
     self.wellbeing_state.recordActivity();
     self.selection = .empty;
-    self.needs_redraw = true;
+    self.applyEffects(.of(.redraw));
 
     if (codepoint == 0) return;
 
@@ -2898,7 +2686,7 @@ fn onKey(self: *App, event: PlatformEvents.KeyEvent) void {
     const mods_bits: u8 = @bitCast(mods);
     if (mods_bits != @as(u8, @bitCast(self.mods_down))) {
         self.mods_down = mods;
-        self.needs_redraw = true;
+        self.applyEffects(.of(.redraw));
     }
     if (event.action == .release) return;
     const pressed_at = if (latency_trace.enabled) latency_trace.now(self.io) else {};
@@ -2918,7 +2706,7 @@ fn onKey(self: *App, event: PlatformEvents.KeyEvent) void {
     // combination such as Ctrl+Shift+C.
     if (maybe_key == null or !maybe_key.?.isModifier()) {
         self.selection = .empty;
-        self.needs_redraw = true;
+        self.applyEffects(.of(.redraw));
         if (maybe_key != null) self.hidePointerOnTyping();
         // Its bytes may come from here or from the char callback.
         if (latency_trace.enabled) self.latency.?.keyPressed(pressed_at);
@@ -3174,7 +2962,7 @@ fn maybeOpenClipboardDialog(self: *App) void {
         self.dialog_kind = .clipboard_ask;
         self.showPointer();
         self.updatePointerShape(false);
-        self.needs_redraw = true;
+        self.applyEffects(.of(.redraw));
     }
 }
 
@@ -3220,7 +3008,7 @@ fn reconcilePendingClipboard(self: *App) void {
                 self.dialog_kind = .none;
             }
             allowPendingClipboard(self.allocator, &self.pending_clipboard, self.clipboard_buf, &self.window, &self.driver);
-            self.needs_redraw = true;
+            self.applyEffects(.of(.redraw));
             self.handleClipboard();
         },
         .deny => {
@@ -3229,7 +3017,7 @@ fn reconcilePendingClipboard(self: *App) void {
                 self.dialog_kind = .none;
             }
             denyPendingClipboard(&self.pending_clipboard, &self.driver);
-            self.needs_redraw = true;
+            self.applyEffects(.of(.redraw));
             self.handleClipboard();
         },
     }
@@ -3393,7 +3181,7 @@ fn handleSelectionPress(self: *App, row: u16, col: u16, mods: input.Modifiers) v
         },
     }
 
-    self.needs_redraw = true;
+    self.applyEffects(.of(.redraw));
 }
 
 fn handleSelectionRelease(self: *App) void {
@@ -3474,7 +3262,7 @@ fn onMouseButton(self: *App, event: PlatformEvents.MouseButtonEvent) void {
                     .outside => {},
                     .taken => return,
                     .changed => {
-                        self.needs_redraw = true;
+                        self.applyEffects(.of(.redraw));
                         return;
                     },
                     .scrim => {
@@ -3493,7 +3281,7 @@ fn onMouseButton(self: *App, event: PlatformEvents.MouseButtonEvent) void {
                 if (kit.holdsPress()) {
                     switch (kit.release(self.mouse_x / self.content_scale, self.mouse_y / self.content_scale)) {
                         .quiet => {},
-                        .redraw => self.needs_redraw = true,
+                        .redraw => self.applyEffects(.of(.redraw)),
                         .dialog => |outcome| self.applyDialogOutcome(outcome),
                         .lock_unlocked => self.dismissWellbeingOverlay(),
                         .wellbeing_widget => |act| {
@@ -3508,7 +3296,7 @@ fn onMouseButton(self: *App, event: PlatformEvents.MouseButtonEvent) void {
                                 },
                                 .reset => self.wellbeing_state.resetFocus(self.wallMs()),
                             }
-                            self.needs_redraw = true;
+                            self.applyEffects(.of(.redraw));
                             self.syncWellbeingKit(false);
                         },
                     }
@@ -3562,7 +3350,7 @@ fn onMouseButton(self: *App, event: PlatformEvents.MouseButtonEvent) void {
 fn handleScrollbarRelease(self: *App) bool {
     if (!self.scrollbar_dragging) return false;
     self.scrollbar_dragging = false;
-    self.needs_redraw = true;
+    self.applyEffects(.of(.redraw));
     return true;
 }
 
@@ -3591,7 +3379,7 @@ fn handleScrollbarClick(self: *App) bool {
     }
 
     self.scrollbar_dragging = true;
-    self.needs_redraw = true;
+    self.applyEffects(.of(.redraw));
     return true;
 }
 
@@ -3608,7 +3396,7 @@ fn handleScrollbarDrag(self: *App) bool {
     if (target == frame.viewport_offset) return true; // nothing moved, so no redraw
 
     self.sendViewportInput(.{ .set_viewport_offset = target });
-    self.needs_redraw = true;
+    self.applyEffects(.of(.redraw));
     return true;
 }
 
@@ -3638,8 +3426,7 @@ fn updateScrollbarHover(self: *App) void {
 
     if (new_hover == sb.hover) return;
     sb.hover = new_hover;
-    self.renderer_dirty = true;
-    self.needs_redraw = true;
+    self.applyEffects(.initMany(&.{ .redraw, .renderer_dirty }));
 }
 
 /// Extracts whole scroll steps in `[-maxInt(u16), maxInt(u16)]` from `accum`,
@@ -3681,7 +3468,7 @@ fn flushScroll(self: *App) void {
     }) catch |err| {
         log.err("flushScroll: sendInput failed: {}", .{err});
     };
-    self.needs_redraw = true;
+    self.applyEffects(.of(.redraw));
 }
 
 /// Sends a viewport scroll or offset to the driver. When the input queue is
@@ -3736,7 +3523,7 @@ fn onCursorEnter(self: *App, entered: bool) void {
     if (entered) return;
     self.showPointer();
     if (self.kit) |kit| {
-        if (kit.pointerLeft()) self.needs_redraw = true;
+        if (kit.pointerLeft()) self.applyEffects(.of(.redraw));
     }
 }
 
@@ -3753,7 +3540,7 @@ fn onCursorPos(self: *App, x: f64, y: f64) void {
         self.platform.isKeyDown(self.window, .right_shift);
     defer self.updatePointerShape(shift_held);
     if (self.kit) |kit| {
-        if (kit.pointerMoved(self.mouse_x / self.content_scale, self.mouse_y / self.content_scale)) self.needs_redraw = true;
+        if (kit.pointerMoved(self.mouse_x / self.content_scale, self.mouse_y / self.content_scale)) self.applyEffects(.of(.redraw));
         if (kit.holdsPress()) return;
     }
 
@@ -3838,7 +3625,7 @@ fn onCursorPos(self: *App, x: f64, y: f64) void {
             },
         }
 
-        self.needs_redraw = true;
+        self.applyEffects(.of(.redraw));
     }
 }
 
@@ -3847,8 +3634,7 @@ fn onFocus(self: *App, focused: bool) void {
         self.window_focused = focused;
         if (!focused) self.mods_down = .{};
         self.syncWindowEffects();
-        self.renderer_dirty = true;
-        self.needs_redraw = true;
+        self.applyEffects(.initMany(&.{ .redraw, .renderer_dirty }));
     }
     self.showPointer();
     self.wellbeing_state.windowFocusChanged(focused);
@@ -3888,199 +3674,6 @@ fn onContentScale(self: *App, x: f32, y: f32) void {
 
 fn onClose(self: *App) void {
     self.requestQuit();
-}
-
-test "FrameLatch: starts at the monitor's refresh rate, or 60 Hz" {
-    try std.testing.expectEqual(@as(u64, 1_000_000_000 / 60), FrameLatch.init(60).period_ns);
-    try std.testing.expectEqual(@as(u64, 1_000_000_000 / 144), FrameLatch.init(144).period_ns);
-    try std.testing.expectEqual(@as(u64, 1_000_000_000 / 60), FrameLatch.init(null).period_ns);
-}
-
-test "FrameLatch: a wrong starting period corrects itself after two agreeing swaps" {
-    // Seeded for 165 Hz while the window refreshes at 60 Hz.
-    var latch: FrameLatch = .init(165);
-    const real: u64 = 16_666_667;
-    var t: u64 = 100_000_000;
-    // Each swap blocks 10 ms and returns at a 60 Hz vblank.
-    for (0..3) |_| {
-        latch.observe(t - 10_000_000, t, 300_000);
-        t += real;
-    }
-    try std.testing.expect(latch.period_ns > 16_000_000 and latch.period_ns < 17_300_000);
-}
-
-/// Feeds `latch` `count` frames `gap_ns` apart, each drawn the moment it
-/// was due, on a display refreshing every `refresh_ns`: the swap waits for
-/// the next vblank after it starts.
-fn runFrames(latch: *FrameLatch, start_ns: u64, gap_ns: u64, refresh_ns: u64, count: usize) void {
-    var enter = start_ns;
-    for (0..count) |_| {
-        const vblank = (enter / refresh_ns + 1) * refresh_ns;
-        latch.observe(enter, vblank, 300_000);
-        enter += gap_ns;
-    }
-}
-
-test "FrameLatch: frames at typing pace are not refresh samples" {
-    // Key repeat every 33 ms on a 60 Hz and on a 165 Hz display, and a
-    // key every 65 ms: the gaps are whole numbers of refreshes, alike
-    // enough to pass for a period.
-    const cases = [_]struct { hz: u32, gap_ns: u64 }{
-        .{ .hz = 60, .gap_ns = 33_000_000 },
-        .{ .hz = 165, .gap_ns = 33_000_000 },
-        .{ .hz = 165, .gap_ns = 65_000_000 },
-        .{ .hz = 60, .gap_ns = 65_000_000 },
-    };
-    for (cases) |case| {
-        var latch: FrameLatch = .init(case.hz);
-        const start = latch.period_ns;
-        // Starts 1 ms after a vblank, so every swap waits a trusted time.
-        runFrames(&latch, start * 10 + 1_000_000, case.gap_ns, start, 200);
-        try std.testing.expectEqual(start, latch.period_ns);
-        try std.testing.expectEqual(@as(u64, 0), latch.candidate_ns);
-    }
-}
-
-test "FrameLatch: frames drawn every refresh keep the period" {
-    var latch: FrameLatch = .init(165);
-    const refresh: u64 = 1_000_000_000 / 165;
-    runFrames(&latch, refresh * 10 + 1_000_000, refresh, refresh, 200);
-    try std.testing.expect(latch.period_ns > refresh - refresh / 10 and latch.period_ns < refresh + refresh / 10);
-}
-
-test "FrameLatch: back-to-back frames correct a start that was too slow" {
-    // Seeded for 60 Hz while the window refreshes at 165 Hz.
-    var latch: FrameLatch = .init(60);
-    const refresh: u64 = 1_000_000_000 / 165;
-    runFrames(&latch, refresh * 10 + 1_000_000, refresh, refresh, 4);
-    try std.testing.expect(latch.period_ns > refresh - refresh / 10 and latch.period_ns < refresh + refresh / 10);
-}
-
-test "FrameLatch: no run of swaps takes the period past 50 ms" {
-    var latch: FrameLatch = .init(60);
-    // The worst a swap can report: each one starts right at the last
-    // vblank and waits a little longer than the one before.
-    var t: u64 = 1_000_000_000;
-    var wait: u64 = 17_000_000;
-    for (0..400) |_| {
-        latch.observe(t, t + wait, 300_000);
-        t += wait;
-        wait = @min(wait + wait / 3, FrameLatch.max_period_ns);
-        try std.testing.expect(latch.period_ns <= FrameLatch.max_period_ns);
-        try std.testing.expect(latch.period_ns >= FrameLatch.min_period_ns);
-    }
-}
-
-test "FrameLatch: one missed vblank does not change the period" {
-    var latch: FrameLatch = .init(60);
-    const p = latch.period_ns;
-    latch.observe(98_000_000, 100_000_000, 300_000);
-    // Two refreshes later: a missed vblank.
-    latch.observe(131_000_000, 133_333_334, 300_000);
-    try std.testing.expectEqual(p, latch.period_ns);
-    // The next swap is one refresh on: still the same period.
-    latch.observe(148_000_000, 150_000_000, 300_000);
-    try std.testing.expect(latch.period_ns > p - 200_000 and latch.period_ns < p + 200_000);
-}
-
-test "FrameLatch: no known vblank draws immediately" {
-    const latch: FrameLatch = .{};
-    try std.testing.expectEqual(@as(u64, 0), latch.sleepNs(1_000_000));
-    try std.testing.expectEqual(false, latch.pending(1_000_000));
-}
-
-test "FrameLatch: a vblank left over from an idle gap draws immediately" {
-    const latch: FrameLatch = .{
-        .period_ns = 6_000_000,
-        .next_vblank_ns = 20_000_000,
-    };
-    try std.testing.expectEqual(false, latch.pending(1_000_000));
-    try std.testing.expectEqual(@as(u64, 0), latch.sleepNs(1_000_000));
-}
-
-test "FrameLatch: a vblank inside two refreshes sleeps" {
-    const latch: FrameLatch = .{
-        .period_ns = 6_000_000,
-        .margin_ns = 1_500_000,
-        .render_ns = 500_000,
-        .next_vblank_ns = 9_000_000,
-    };
-    // 8 ms ahead is more than one period and less than two.
-    try std.testing.expectEqual(true, latch.pending(1_000_000));
-    try std.testing.expectEqual(@as(u64, 6_000_000), latch.sleepNs(1_000_000));
-}
-
-test "FrameLatch: sleep leaves the margin and the last render before vblank" {
-    const latch: FrameLatch = .{
-        .period_ns = 6_000_000,
-        .margin_ns = 1_500_000,
-        .render_ns = 1_000_000,
-        .next_vblank_ns = 8_000_000,
-    };
-    try std.testing.expectEqual(true, latch.pending(3_000_000));
-    try std.testing.expectEqual(@as(u64, 2_500_000), latch.sleepNs(3_000_000));
-    try std.testing.expectEqual(@as(u64, 0), latch.sleepNs(6_000_000));
-}
-
-test "FrameLatch: a swap that waited anchors the next vblank" {
-    var latch: FrameLatch = .{ .period_ns = 6_000_000 };
-    latch.observe(1_000_000, 7_000_000, 300_000);
-    try std.testing.expectEqual(@as(u64, 13_000_000), latch.next_vblank_ns);
-    try std.testing.expectEqual(false, latch.used_prediction);
-}
-
-test "FrameLatch: a swap that did not wait forgets the vblank" {
-    var latch: FrameLatch = .{
-        .period_ns = 6_000_000,
-        .next_vblank_ns = 10_000_000,
-        .used_prediction = true,
-    };
-    latch.observe(10_000_000, 10_040_000, 300_000);
-    try std.testing.expectEqual(@as(u64, 0), latch.next_vblank_ns);
-    try std.testing.expectEqual(@as(i64, -500_000), latch.shift_ns);
-    try std.testing.expectEqual(false, latch.used_prediction);
-    // The following block reanchors, and the missed aim draws earlier.
-    latch.observe(10_100_000, 16_100_000, 300_000);
-    try std.testing.expectEqual(@as(u64, 21_600_000), latch.next_vblank_ns);
-}
-
-test "FrameLatch: a long block after a prediction draws later next time" {
-    var latch: FrameLatch = .{
-        .period_ns = 6_000_000,
-        .margin_ns = 1_500_000,
-        .last_vblank_ns = 1_000_000,
-        .used_prediction = true,
-    };
-    // Block is 5 ms, 3.5 ms past the margin. One step is capped at 0.2 ms.
-    latch.observe(2_000_000, 7_000_000, 300_000);
-    try std.testing.expectEqual(@as(i64, 200_000), latch.shift_ns);
-    try std.testing.expectEqual(@as(u64, 13_200_000), latch.next_vblank_ns);
-}
-
-test "FrameLatch: the refresh period follows the gap between vblanks" {
-    var latch: FrameLatch = .{ .period_ns = 6_000_000, .last_vblank_ns = 1_000_000 };
-    latch.observe(2_000_000, 7_060_606, 300_000);
-    try std.testing.expectEqual((6_000_000 * 7 + 6_060_606) / 8, latch.period_ns);
-}
-
-test "PeriodicTimer: counts whole periods and keeps the remainder" {
-    var timer: PeriodicTimer = .{ .period_ms = 500 };
-    try std.testing.expectEqual(0, timer.tick(499));
-    try std.testing.expectEqual(1, timer.remaining());
-    try std.testing.expectEqual(3, timer.tick(1001));
-    try std.testing.expectEqual(500, timer.remaining());
-}
-
-test "PeriodicTimer: a zero period never fires and sets no deadline" {
-    var timer: PeriodicTimer = .{ .period_ms = 0 };
-    try std.testing.expectEqual(0, timer.tick(1000));
-    try std.testing.expectEqual(std.math.maxInt(u64), timer.remaining());
-}
-
-test "PeriodicTimer: any period works, not only the defaults" {
-    var timer: PeriodicTimer = .{ .period_ms = 333 };
-    try std.testing.expectEqual(3, timer.tick(1000));
-    try std.testing.expectEqual(332, timer.remaining());
 }
 
 test "clipboardAction: writes and reads follow the policy" {
