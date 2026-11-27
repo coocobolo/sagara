@@ -6,7 +6,8 @@ const IntegerSet = @import("flag_set.zig").IntegerSet;
 
 const Pacing = @This();
 
-last_frame: std.Io.Clock.Timestamp,
+/// Monotonic awake-clock timestamp of the last event-loop iteration, in ns.
+last_frame_ns: u64,
 /// Draws a due frame just before vblank. Idle turns leave it unused.
 latch: FrameLatch = .{},
 blink: PeriodicTimer,
@@ -20,8 +21,9 @@ used_prediction: bool = false,
 
 comptime {
     std.debug.assert(@sizeOf(Effects) == 1);
+    std.debug.assert(@sizeOf(PeriodicTimer) == 8);
     std.debug.assert(@sizeOf(FrameLatch) == 32);
-    std.debug.assert(@sizeOf(Pacing) == 112);
+    std.debug.assert(@sizeOf(Pacing) == 64);
 }
 
 /// Bitset flags describing invalidation and side effects requested during an
@@ -44,15 +46,16 @@ const invalidation_mask: Effects = .initMany(&.{ .redraw, .renderer_dirty });
 /// Counts whole `period_ms` periods as time passes. A period of 0
 /// disables the timer: it never fires and sets no deadline.
 pub const PeriodicTimer = struct {
-    period_ms: u64,
-    elapsed_ms: u64 = 0,
+    period_ms: u32,
+    elapsed_ms: u32 = 0,
 
     /// Adds `dt_ms` and returns how many periods ended.
     pub fn tick(self: *PeriodicTimer, dt_ms: u64) u64 {
         if (self.period_ms == 0) return 0;
-        const total = self.elapsed_ms + dt_ms;
-        self.elapsed_ms = total % self.period_ms;
-        return total / self.period_ms;
+        const period: u64 = self.period_ms;
+        const total = @as(u64, self.elapsed_ms) +| dt_ms;
+        self.elapsed_ms = @intCast(total % period);
+        return total / period;
     }
 
     /// Milliseconds until the current period ends, or the largest u64
@@ -63,7 +66,7 @@ pub const PeriodicTimer = struct {
     }
 
     /// Updates `period_ms`, clamping `elapsed_ms` so `remaining` never underflows.
-    pub fn setPeriod(self: *PeriodicTimer, period_ms: u64) void {
+    pub fn setPeriod(self: *PeriodicTimer, period_ms: u32) void {
         self.period_ms = period_ms;
         if (period_ms == 0) {
             self.elapsed_ms = 0;
@@ -229,26 +232,26 @@ pub const FrameLatch = struct {
 };
 
 /// Initializes frame pacing with the configured blink intervals, monitor
-/// refresh rate (or 60 Hz fallback), and current monotonic timestamp.
+/// refresh rate (or 60 Hz fallback), and current monotonic awake-clock time in ns.
 pub fn init(
-    blink_ms: u64,
-    blink_rapid_ms: u64,
+    blink_ms: u32,
+    blink_rapid_ms: u32,
     refresh_hz: ?u32,
-    now: std.Io.Clock.Timestamp,
+    now_ns: u64,
 ) Pacing {
     return .{
-        .last_frame = now,
+        .last_frame_ns = now_ns,
         .latch = .init(refresh_hz),
         .blink = .{ .period_ms = blink_ms },
         .blink_rapid = .{ .period_ms = blink_rapid_ms },
     };
 }
 
-/// Advances the monotonic frame clock to `now` and returns elapsed milliseconds.
-pub fn advanceClock(self: *Pacing, now: std.Io.Clock.Timestamp) u64 {
-    const dt = self.last_frame.durationTo(now);
-    self.last_frame = now;
-    return @intCast(dt.raw.toMilliseconds());
+/// Advances the monotonic frame clock to `now_ns` and returns elapsed milliseconds.
+pub fn advanceClock(self: *Pacing, now_ns: u64) u64 {
+    const dt_ns = now_ns -| self.last_frame_ns;
+    self.last_frame_ns = now_ns;
+    return dt_ns / std.time.ns_per_ms;
 }
 
 /// Records pending redraw/renderer-dirty invalidation bits from `effects`.
@@ -275,7 +278,7 @@ pub fn tick(self: *Pacing, dt_ms: u64) Effects {
 }
 
 /// Updates both normal and rapid blink intervals (e.g. after a config reload).
-pub fn setBlinkPeriods(self: *Pacing, blink_ms: u64, blink_rapid_ms: u64) void {
+pub fn setBlinkPeriods(self: *Pacing, blink_ms: u32, blink_rapid_ms: u32) void {
     self.blink.setPeriod(blink_ms);
     self.blink_rapid.setPeriod(blink_rapid_ms);
 }

@@ -26,10 +26,12 @@ pub const max_clipboard_bytes: usize = std.meta.fieldInfo(term.Option, .max_clip
 /// Main-thread copy of an OSC 52 write, with room for the trailing NUL byte.
 /// Owned; allocated in `init` and freed in `deinit`.
 clipboard_buf: *[max_clipboard_bytes + 1]u8,
+/// Config or startup banner deferred while the window was unfocused.
+/// Lazily heap-allocated only on the cold unfocused-banner path; freed on
+/// consume, clear, or `deinit`.
+pending_banner: ?*PendingAlert = null,
 /// OSC 52 request awaiting user confirmation under `ask`.
 pending_clipboard: PendingClipboard = .none,
-/// Config or startup banner deferred while the window was unfocused.
-pending_banner: ?PendingAlert = null,
 /// Active modal dialog / quit lifecycle phase.
 phase: Phase = .none,
 /// Per-window OSC 52 permissions granted via "Always Allow".
@@ -40,7 +42,7 @@ skip_next_char: bool = false,
 comptime {
     std.debug.assert(@sizeOf(Phase) == 1);
     std.debug.assert(@sizeOf(ClipboardSession) == 1);
-    std.debug.assert(@sizeOf(Modal) == 384);
+    std.debug.assert(@sizeOf(Modal) == 32);
 }
 
 /// Active modal dialog / quit lifecycle phase.
@@ -189,15 +191,31 @@ const base64_encoder = std.base64.standard.Encoder;
 /// Allocates the OSC 52 clipboard staging buffer and stores any initial deferred banner.
 pub fn init(gpa: std.mem.Allocator, initial_banner: ?PendingAlert) std.mem.Allocator.Error!Modal {
     const clipboard_buf = try gpa.create([max_clipboard_bytes + 1]u8);
+    errdefer gpa.destroy(clipboard_buf);
+    var pending_banner: ?*PendingAlert = null;
+    if (initial_banner) |banner| {
+        const ptr = try gpa.create(PendingAlert);
+        ptr.* = banner;
+        pending_banner = ptr;
+    }
     return .{
         .clipboard_buf = clipboard_buf,
-        .pending_banner = initial_banner,
+        .pending_banner = pending_banner,
     };
 }
 
-/// Frees the OSC 52 clipboard staging buffer.
+/// Frees the OSC 52 clipboard staging buffer and any deferred banner.
 pub fn deinit(self: *Modal, gpa: std.mem.Allocator) void {
+    self.clearBanner(gpa);
     gpa.destroy(self.clipboard_buf);
+}
+
+/// Frees and clears any deferred banner.
+pub fn clearBanner(self: *Modal, gpa: std.mem.Allocator) void {
+    if (self.pending_banner) |ptr| {
+        gpa.destroy(ptr);
+        self.pending_banner = null;
+    }
 }
 
 /// Returns the writable OSC 52 payload buffer (excluding the trailing NUL slot).
@@ -476,8 +494,10 @@ fn diagnosticBanner(file: *const diagnostics.File, d: diagnostics.Diagnostic) Pe
 }
 
 /// Decides whether to show a banner immediately (`true`) or defer/suppress it (`false`).
+/// On allocation failure while deferring, drops the banner rather than crashing.
 pub fn deferOrClearBanner(
     self: *Modal,
+    gpa: std.mem.Allocator,
     focused: bool,
     banner_enabled: bool,
     kind: kit_alert.Kind,
@@ -485,21 +505,25 @@ pub fn deferOrClearBanner(
     description: []const u8,
 ) bool {
     if (!banner_enabled) {
-        self.pending_banner = null;
+        self.clearBanner(gpa);
         return false;
     }
     if (!focused) {
-        self.pending_banner = .init(kind, title, description);
+        const ptr = self.pending_banner orelse (gpa.create(PendingAlert) catch return false);
+        ptr.* = .init(kind, title, description);
+        self.pending_banner = ptr;
         return false;
     }
-    self.pending_banner = null;
+    self.clearBanner(gpa);
     return true;
 }
 
-/// Takes any deferred banner when the window is focused and banners are enabled.
-pub fn takeDeferredBanner(self: *Modal, focused: bool, banner_enabled: bool) ?PendingAlert {
+/// Takes and frees any deferred banner when the window is focused and banners are enabled.
+pub fn takeDeferredBanner(self: *Modal, gpa: std.mem.Allocator, focused: bool, banner_enabled: bool) ?PendingAlert {
     if (!focused or !banner_enabled) return null;
-    const banner = self.pending_banner orelse return null;
+    const ptr = self.pending_banner orelse return null;
+    const banner = ptr.*;
+    gpa.destroy(ptr);
     self.pending_banner = null;
     return banner;
 }

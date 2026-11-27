@@ -183,19 +183,21 @@ test "Modal: banner deferral while unfocused and flush on focus" {
     defer modal.deinit(testing.allocator);
 
     // Unfocused: defers banner instead of showing immediately.
-    try testing.expect(!modal.deferOrClearBanner(false, true, .err, "Config error", "bad key"));
+    try testing.expect(!modal.deferOrClearBanner(testing.allocator, false, true, .err, "Config error", "bad key"));
     try testing.expect(modal.pending_banner != null);
 
     // Still unfocused: takeDeferredBanner returns null.
-    try testing.expectEqual(@as(?Modal.PendingAlert, null), modal.takeDeferredBanner(false, true));
+    try testing.expectEqual(@as(?Modal.PendingAlert, null), modal.takeDeferredBanner(testing.allocator, false, true));
 
     // Focus gained: surfaces once and clears.
-    const banner = modal.takeDeferredBanner(true, true).?;
+    const banner = modal.takeDeferredBanner(testing.allocator, true, true).?;
     try testing.expectEqualStrings("Config error", banner.request().title);
-    try testing.expectEqual(@as(?Modal.PendingAlert, null), modal.takeDeferredBanner(true, true));
+    try testing.expectEqual(@as(?Modal.PendingAlert, null), modal.takeDeferredBanner(testing.allocator, true, true));
+    try testing.expect(modal.pending_banner == null);
 
-    // Disabling banners clears any deferred banner.
-    try testing.expect(!modal.deferOrClearBanner(false, true, .warn, "Config warning", "deprecated"));
-    try testing.expect(!modal.deferOrClearBanner(false, false, .warn, "Config warning", "deprecated"));
-    try testing.expectEqual(@as(?Modal.PendingAlert, null), modal.pending_banner);
+    // Disabling banners clears and frees any deferred banner.
+    try testing.expect(!modal.deferOrClearBanner(testing.allocator, false, true, .warn, "Config warning", "deprecated"));
+    try testing.expect(modal.pending_banner != null);
+    try testing.expect(!modal.deferOrClearBanner(testing.allocator, false, false, .warn, "Config warning", "deprecated"));
+    try testing.expect(modal.pending_banner == null);
 }

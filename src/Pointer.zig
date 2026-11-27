@@ -35,7 +35,7 @@ report_row: u16 = 0,
 /// tooltip without waiting for another event.
 link_hint_id: u16 = 0,
 /// Pending Ctrl+click on a link: only opened if release lands on the same cell.
-pending_link: ?PendingLink = null,
+pending_link: PendingLink = .none,
 held: HeldButtons = .{},
 /// Modifier state from key events, used for the link tooltip. The platform
 /// key query is not reliable on every backend; an event's own modifiers are.
@@ -46,7 +46,8 @@ scrollbar_dragging: bool = false,
 
 comptime {
     std.debug.assert(@sizeOf(Visibility) == 8);
-    std.debug.assert(@sizeOf(Pointer) == 80);
+    std.debug.assert(@sizeOf(PendingLink) == 6);
+    std.debug.assert(@sizeOf(Pointer) == 72);
 }
 
 /// Terminal grid dimensions and top-left pixel origin after inner padding.
@@ -58,10 +59,19 @@ pub const GridLayout = struct {
 };
 
 /// Hyperlink cell armed on Ctrl+press and activated on matching release.
+/// `id == 0` means no link is pending.
 pub const PendingLink = struct {
     row: u16,
     col: u16,
     id: u16,
+
+    /// Empty sentinel representing no armed hyperlink click.
+    pub const none: PendingLink = .{ .row = 0, .col = 0, .id = 0 };
+
+    /// Returns true when a hyperlink click is armed.
+    pub fn isActive(self: PendingLink) bool {
+        return self.id != 0;
+    }
 };
 
 /// Pointer visibility state machine for typing auto-hide and idle timeout.

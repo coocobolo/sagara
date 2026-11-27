@@ -23,9 +23,9 @@ const system = posix.system;
 
 const rex = @import("root.zig");
 pub const KitOverlay = @import("KitOverlay.zig");
-const Modal = @import("Modal.zig");
-const Pacing = @import("Pacing.zig");
-const Pointer = @import("Pointer.zig");
+pub const Modal = @import("Modal.zig");
+pub const Pacing = @import("Pacing.zig");
+pub const Pointer = @import("Pointer.zig");
 const alert_dialog = @import("kit/alert_dialog.zig");
 
 const unicode = rex.unicode;
@@ -422,7 +422,7 @@ pub fn init(
     const background_alpha = active_config.window.background.alpha;
 
     const classifier = try unicode.Classifier.init(active_config.selection.classifier);
-    const now = std.Io.Clock.Timestamp.now(io, .awake);
+    const now_ns = awakeNs(io);
 
     const watcher: ?rex.config.Watcher = rex.config.Watcher.init(
         std.fs.path.dirname(user_cfg_path) orelse dirs.config,
@@ -474,7 +474,7 @@ pub fn init(
             active_config.cursor.blink_interval_ms,
             active_config.cursor.rapid_blink_interval_ms,
             app_platform.primaryRefreshHz(),
-            now,
+            now_ns,
         ),
         .background_color = resolved_theme.background.toNormalizedRgba(background_alpha),
         .dirs = dirs,
@@ -575,8 +575,7 @@ pub fn run(self: *App) !void {
             if (self.config.window.on_close == .close or self.modal.isQuitConfirmed()) break :start;
             self.requestQuit();
         }
-        const now = std.Io.Clock.Timestamp.now(self.io, .awake);
-        const dt_ms = self.pacing.advanceClock(now);
+        const dt_ms = self.pacing.advanceClock(awakeNs(self.io));
         const dt_clamped: u64 = @min(dt_ms, 500);
 
         const blink_effects = self.pacing.tick(dt_clamped);
@@ -1550,7 +1549,7 @@ fn notifySimple(self: *App, title: []const u8, description: []const u8, kind: ki
 }
 
 fn showAlert(self: *App, kind: kit_alert.Kind, title: []const u8, description: []const u8) void {
-    if (self.modal.deferOrClearBanner(self.window_focused, self.config.window.banner.enabled, kind, title, description)) {
+    if (self.modal.deferOrClearBanner(self.allocator, self.window_focused, self.config.window.banner.enabled, kind, title, description)) {
         if (self.kit) |kit| {
             if (kit.showAlert(.{ .kind = kind, .title = title, .description = description })) {
                 self.applyEffects(.of(.redraw));
@@ -1561,7 +1560,7 @@ fn showAlert(self: *App, kind: kit_alert.Kind, title: []const u8, description: [
 
 /// Surfaces a banner deferred while unfocused when this window gains focus.
 fn applyPendingBanner(self: *App) void {
-    const banner = self.modal.takeDeferredBanner(self.window_focused, self.config.window.banner.enabled) orelse return;
+    const banner = self.modal.takeDeferredBanner(self.allocator, self.window_focused, self.config.window.banner.enabled) orelse return;
     if (self.kit) |kit| {
         if (kit.showAlert(banner.request())) {
             self.applyEffects(.of(.redraw));
@@ -1730,17 +1729,17 @@ pub fn reloadConfig(self: *App) void {
     if (self.kit) |kit| {
         kit.configure(.fromConfig(self.config.ui, self.config.window));
         if (!self.config.window.banner.enabled) {
-            self.modal.pending_banner = null;
+            self.modal.clearBanner(self.allocator);
             if (kit.dismissAlert()) self.applyEffects(.of(.redraw));
         } else if (Modal.configBanner(&loaded)) |*banner| {
             const req = banner.request();
             self.showAlert(req.kind, req.title, req.description);
         } else {
-            self.modal.pending_banner = null;
+            self.modal.clearBanner(self.allocator);
             if (kit.dismissAlert()) self.applyEffects(.of(.redraw));
         }
     } else if (!self.config.window.banner.enabled or Modal.configBanner(&loaded) == null) {
-        self.modal.pending_banner = null;
+        self.modal.clearBanner(self.allocator);
     }
     self.reconcilePendingClipboard();
     self.syncWindowEffects();
@@ -2704,9 +2703,9 @@ fn onMouseButton(self: *App, event: PlatformEvents.MouseButtonEvent) void {
     const has_link = link_id != 0 and frame.hyperlink(link_id) != null;
     if (press and event.button == .left and has_link) {
         self.pointer.pending_link = .{ .row = row, .col = col, .id = link_id };
-    } else if (!press and self.pointer.pending_link != null) {
-        const pending = self.pointer.pending_link.?;
-        self.pointer.pending_link = null;
+    } else if (!press and self.pointer.pending_link.isActive()) {
+        const pending = self.pointer.pending_link;
+        self.pointer.pending_link = .none;
         if (event.button == .left and event.mods.ctrl and
             pending.row == row and pending.col == col and
             frame.styleOf(frame.cellAt(row, col)).linkId() == pending.id)

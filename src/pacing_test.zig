@@ -198,19 +198,18 @@ test "PeriodicTimer.setPeriod: shrinking period clamps elapsed_ms without underf
     try std.testing.expectEqual(@as(u64, 150), timer.remaining());
 
     timer.setPeriod(200);
-    try std.testing.expectEqual(@as(u64, 50), timer.elapsed_ms);
+    try std.testing.expectEqual(@as(u32, 50), timer.elapsed_ms);
     try std.testing.expectEqual(@as(u64, 150), timer.remaining());
 
     timer.setPeriod(0);
-    try std.testing.expectEqual(@as(u64, 0), timer.elapsed_ms);
+    try std.testing.expectEqual(@as(u32, 0), timer.elapsed_ms);
     try std.testing.expectEqual(std.math.maxInt(u64), timer.remaining());
 }
 
 test "Pacing.Effects: 1-byte bitset and invalidation mark/consume" {
     try std.testing.expectEqual(@as(usize, 1), @sizeOf(Pacing.Effects));
 
-    const zero_ts: std.Io.Clock.Timestamp = .{ .raw = .fromNanoseconds(0), .clock = .awake };
-    var p: Pacing = .init(500, 250, 60, zero_ts);
+    var p: Pacing = .init(500, 250, 60, 0);
 
     // Starts with redraw pending and renderer_dirty clear.
     try std.testing.expect(p.hasRedraw());
@@ -229,8 +228,7 @@ test "Pacing.Effects: 1-byte bitset and invalidation mark/consume" {
 }
 
 test "Pacing.tick: toggles blink phases and requests redraw only on phase change" {
-    const zero_ts: std.Io.Clock.Timestamp = .{ .raw = .fromNanoseconds(0), .clock = .awake };
-    var p: Pacing = .init(500, 200, 60, zero_ts);
+    var p: Pacing = .init(500, 200, 60, 0);
 
     try std.testing.expect(p.blink_on);
     try std.testing.expect(p.blink_rapid_on);
@@ -255,8 +253,7 @@ test "Pacing.tick: toggles blink phases and requests redraw only on phase change
 }
 
 test "Pacing.nextWakeMs: picks minimum deadline and caps at 8 ms when redraw is pending" {
-    const zero_ts: std.Io.Clock.Timestamp = .{ .raw = .fromNanoseconds(0), .clock = .awake };
-    var p: Pacing = .init(500, 250, 60, zero_ts);
+    var p: Pacing = .init(500, 250, 60, 0);
 
     // Initial redraw pending caps wake at 8 ms.
     try std.testing.expectEqual(@as(u64, 8), p.nextWakeMs(1000));
