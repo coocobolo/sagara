@@ -847,7 +847,8 @@ pub fn init(
 }
 
 pub fn deinit(self: *App, gpa: std.mem.Allocator) void {
-    // First: its thread wakes GLFW, which the window's deinit ends.
+    // First: background threads (wellbeing watch and driver worker) wake the
+    // platform, so both must be joined before window/platform teardown.
     if (self.wellbeing_watch) |watch| watch.destroy(gpa);
     self.wellbeing_watch = null;
     if (self.config_watcher) |*w| w.deinit();
@@ -863,9 +864,9 @@ pub fn deinit(self: *App, gpa: std.mem.Allocator) void {
     self.frame_builder.deinit(gpa);
     self.atlas.deinit();
     self.rasterizer.deinit(gpa);
+    self.driver.deinit();
     self.window.deinit();
     self.platform.deinit();
-    self.driver.deinit();
     gpa.destroy(self.clipboard_buf);
     if (latency_trace.enabled) {
         // The driver's worker has been joined, so the trace is complete.

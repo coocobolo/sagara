@@ -362,3 +362,50 @@ test "ThreadedDriver: create rolls back cleanly on allocation failure" {
         );
     }
 }
+
+var teardown_wake_count: std.atomic.Value(u32) = .init(0);
+
+fn onTeardownWake() void {
+    _ = teardown_wake_count.fetchAdd(1, .release);
+}
+
+test "ThreadedDriver: wakeup_fn is never called after destroy returns" {
+    var sv: [2]posix.fd_t = undefined;
+    try pipe.openSocketPair(&sv, .{ .NONBLOCK = true });
+    defer _ = system.close(sv[1]);
+
+    teardown_wake_count.store(0, .release);
+    const mock_pty: Pty = .{
+        .master = sv[0],
+        .pid = -1,
+        .stdout_read_fd = -1,
+        .error_read_fd = -1,
+    };
+    const options: root.Options = .{
+        .theme = Theme.default,
+        .sync_output_timeout_ms = 150,
+        .wakeup_fn = onTeardownWake,
+    };
+
+    const driver = try threaded.Driver(test_option).create(
+        testing.allocator,
+        testing.io,
+        mock_pty,
+        options,
+        latency_trace.none,
+    );
+
+    // Confirm the worker is actively waking the platform before teardown.
+    _ = system.write(sv[1], "active\r\n", 8);
+    try testing.expect(waitForWake(&teardown_wake_count, 1));
+
+    // Stream output right up to destroy(); once destroy() returns, the worker
+    // thread is joined and must never invoke wakeup_fn again.
+    _ = system.write(sv[1], "during-teardown\r\n", 17);
+    driver.destroy();
+
+    const after_destroy = teardown_wake_count.load(.acquire);
+    _ = system.write(sv[1], "after-destroy\r\n", 15);
+    sleepNs(10_000_000);
+    try testing.expectEqual(after_destroy, teardown_wake_count.load(.acquire));
+}
