@@ -43,6 +43,8 @@ const SelectionState = renderer_mod.Selection.State;
 
 const Renderer = renderer_mod.Renderer;
 const Dimension = renderer_mod.Dimension;
+const dimension_mod = @import("dimension.zig");
+const saturate = @import("saturate.zig");
 const FrameBuilder = renderer_mod.Frame.Builder;
 const kit_alert = @import("kit/alert.zig");
 const kit_ascii_canvas = @import("kit/AsciiCanvas.zig");
@@ -1547,10 +1549,13 @@ pub fn cellPosAt(
     max_cols: u16,
     max_rows: u16,
 ) struct { u16, u16 } {
+    if (cell_w == 0 or cell_h == 0 or max_cols == 0 or max_rows == 0) return .{ 0, 0 };
     const local_x = @max(0.0, xpos - origin_x);
     const local_y = @max(0.0, ypos - origin_y);
-    const col: u16 = @intCast(@min(@as(u32, @intFromFloat(local_x)) / cell_w, max_cols - 1));
-    const row: u16 = @intCast(@min(@as(u32, @intFromFloat(local_y)) / cell_h, max_rows - 1));
+    const max_x: u32 = @as(u32, max_cols - 1) * @as(u32, cell_w);
+    const max_y: u32 = @as(u32, max_rows - 1) * @as(u32, cell_h);
+    const col: u16 = @intCast(saturate.floatToInt(u32, local_x, 0, max_x) / cell_w);
+    const row: u16 = @intCast(saturate.floatToInt(u32, local_y, 0, max_y) / cell_h);
     return .{ col, row };
 }
 
@@ -2028,10 +2033,15 @@ fn setFontSize(self: *App, new_size: u32) void {
     self.notifySimple(toast_msg, "", .info);
 }
 
+/// True when `scale` is a strictly positive finite display scale factor.
+pub fn isValidContentScale(scale: f32) bool {
+    return std.math.isFinite(scale) and scale > 0;
+}
+
 /// The one place that reacts to a new display scale. Today it rebuilds the
 /// terminal font at the same logical size; UI layout hooks in here too.
 fn applyContentScale(self: *App, scale: f32) void {
-    if (scale == self.content_scale) return;
+    if (!isValidContentScale(scale) or scale == self.content_scale) return;
     log.info("display scale {d:.2} -> {d:.2}", .{ self.content_scale, scale });
     // On failure rebuildFont has logged why and the old font and scale stay.
     _ = self.rebuildFont(self.font_size, scale);
@@ -2042,6 +2052,7 @@ fn applyContentScale(self: *App, scale: f32) void {
 /// scale changes. Returns false, keeping the old font, if the new one
 /// can't be created.
 fn rebuildFont(self: *App, size: u32, scale: f32) bool {
+    if (!isValidContentScale(scale)) return false;
     const font_config: Freetype.FontConfig = .{
         .faces = self.config.font.faces,
         .height = Freetype.FontConfig.pixelSize(size, scale),
@@ -3723,12 +3734,30 @@ fn updateScrollbarHover(self: *App) void {
     self.needs_redraw = true;
 }
 
+/// Extracts whole scroll steps in `[-maxInt(u16), maxInt(u16)]` from `accum`,
+/// preserving sub-step fractional remainder on normal input and resetting
+/// `accum` to 0 when non-finite or saturated.
+pub fn drainScrollSteps(accum: *f64) i32 {
+    const limit: i32 = std.math.maxInt(u16);
+    if (!std.math.isFinite(accum.*)) {
+        accum.* = 0;
+        return 0;
+    }
+    const steps = saturate.floatToInt(i32, accum.*, -limit, limit);
+    if (steps == 0) return 0;
+    if (@abs(accum.*) >= @as(f64, @floatFromInt(limit))) {
+        accum.* = 0;
+    } else {
+        accum.* -= @floatFromInt(steps);
+    }
+    return steps;
+}
+
 fn flushScroll(self: *App) void {
     if (self.scroll_accumulator_y == 0) return;
 
-    const steps: i32 = @intFromFloat(self.scroll_accumulator_y);
+    const steps = drainScrollSteps(&self.scroll_accumulator_y);
     if (steps == 0) return; // fractional remainder only, not a full line/step yet
-    self.scroll_accumulator_y -= @floatFromInt(steps);
 
     const col, const row = self.mouseCellPos(self.mouse_x, self.mouse_y);
     const button: u8 = if (steps > 0) 64 else 65;
@@ -3756,6 +3785,7 @@ fn sendViewportInput(self: *App, event: InputEvent) void {
 
 fn onScroll(self: *App, dx: f64, dy: f64) void {
     _ = dx; // horizontal wheel movement is not reported today
+    if (!std.math.isFinite(dy)) return;
     self.wellbeing_state.recordActivity();
     self.showPointer();
     if (self.hasModalOverlay()) return;
@@ -3926,6 +3956,10 @@ fn onFocus(self: *App, focused: bool) void {
 }
 
 fn onFramebufferSize(self: *App, width: u32, height: u32) void {
+    const dim = dimension_mod.framebufferDimension(width, height) orelse {
+        log.warn("onFramebufferSize: ignoring out-of-range framebuffer {}x{}", .{ width, height });
+        return;
+    };
     // The backend reports a scale change just before the framebuffer size it
     // causes (wl_window.c, fractionalScaleHandlePreferredScale). Applying
     // the scale first resizes the grid once, with the new font; otherwise
@@ -3935,11 +3969,12 @@ fn onFramebufferSize(self: *App, width: u32, height: u32) void {
         self.applyContentScale(scale);
     }
     // A no-op when applyContentScale already resized to this size.
-    self.handleResize(.{ .height = @intCast(height), .width = @intCast(width) });
+    self.handleResize(.{ .height = dim.height, .width = dim.width });
 }
 
 fn onContentScale(self: *App, x: f32, y: f32) void {
     _ = y; // the backend reports one scale per axis; Rex uses the horizontal one
+    if (!isValidContentScale(x)) return;
     self.content_scale_pending = x;
 }
 

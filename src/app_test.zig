@@ -288,3 +288,54 @@ test "production Frame: URL snapshot size and alignment" {
     try testing.expectEqual(@as(usize, 36520), @sizeOf(App.FrameType));
     try testing.expectEqual(@as(usize, 8), @alignOf(App.FrameType));
 }
+
+test "App: drainScrollSteps preserves fractional remainder and resets on saturation or non-finite" {
+    const testing = std.testing;
+    const limit: i32 = std.math.maxInt(u16);
+
+    var accum: f64 = 2.25;
+    try testing.expectEqual(@as(i32, 2), App.drainScrollSteps(&accum));
+    try testing.expectApproxEqAbs(@as(f64, 0.25), accum, 1e-9);
+
+    accum = 1e12;
+    try testing.expectEqual(limit, App.drainScrollSteps(&accum));
+    try testing.expectEqual(@as(f64, 0), accum);
+
+    accum = -1e12;
+    try testing.expectEqual(-limit, App.drainScrollSteps(&accum));
+    try testing.expectEqual(@as(f64, 0), accum);
+
+    accum = std.math.nan(f64);
+    try testing.expectEqual(@as(i32, 0), App.drainScrollSteps(&accum));
+    try testing.expectEqual(@as(f64, 0), accum);
+
+    accum = std.math.inf(f64);
+    try testing.expectEqual(@as(i32, 0), App.drainScrollSteps(&accum));
+    try testing.expectEqual(@as(f64, 0), accum);
+}
+
+test "App: cellPosAt clamps non-finite and huge pointer coordinates" {
+    const testing = std.testing;
+
+    const inf_pos = App.cellPosAt(std.math.inf(f32), 1e20, 0, 0, 10, 20, 80, 24);
+    try testing.expectEqual(@as(u16, 79), inf_pos[0]);
+    try testing.expectEqual(@as(u16, 23), inf_pos[1]);
+
+    const nan_pos = App.cellPosAt(std.math.nan(f32), -std.math.inf(f32), 0, 0, 10, 20, 80, 24);
+    try testing.expectEqual(@as(u16, 0), nan_pos[0]);
+    try testing.expectEqual(@as(u16, 0), nan_pos[1]);
+
+    const zero_cell = App.cellPosAt(100, 100, 0, 0, 0, 20, 80, 24);
+    try testing.expectEqual(@as(u16, 0), zero_cell[0]);
+    try testing.expectEqual(@as(u16, 0), zero_cell[1]);
+}
+
+test "App: isValidContentScale rejects zero, negative, and non-finite scales" {
+    const testing = std.testing;
+    try testing.expect(App.isValidContentScale(1.0));
+    try testing.expect(App.isValidContentScale(2.0));
+    try testing.expect(!App.isValidContentScale(0.0));
+    try testing.expect(!App.isValidContentScale(-1.5));
+    try testing.expect(!App.isValidContentScale(std.math.nan(f32)));
+    try testing.expect(!App.isValidContentScale(std.math.inf(f32)));
+}
