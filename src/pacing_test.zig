@@ -13,15 +13,15 @@ fn runFrames(latch: *FrameLatch, start_ns: u64, gap_ns: u64, refresh_ns: u64, co
     var enter = start_ns;
     for (0..count) |_| {
         const vblank = (enter / refresh_ns + 1) * refresh_ns;
-        latch.observe(enter, vblank, 300_000);
+        latch.observe(enter, vblank, 300_000, false);
         enter += gap_ns;
     }
 }
 
 test "FrameLatch: starts at the monitor's refresh rate, or 60 Hz" {
-    try std.testing.expectEqual(@as(u64, 1_000_000_000 / 60), FrameLatch.init(60).period_ns);
-    try std.testing.expectEqual(@as(u64, 1_000_000_000 / 144), FrameLatch.init(144).period_ns);
-    try std.testing.expectEqual(@as(u64, 1_000_000_000 / 60), FrameLatch.init(null).period_ns);
+    try std.testing.expectEqual(@as(u32, 1_000_000_000 / 60), FrameLatch.init(60).period_ns);
+    try std.testing.expectEqual(@as(u32, 1_000_000_000 / 144), FrameLatch.init(144).period_ns);
+    try std.testing.expectEqual(@as(u32, 1_000_000_000 / 60), FrameLatch.init(null).period_ns);
 }
 
 test "FrameLatch: a wrong starting period corrects itself after two agreeing swaps" {
@@ -31,7 +31,7 @@ test "FrameLatch: a wrong starting period corrects itself after two agreeing swa
     var t: u64 = 100_000_000;
     // Each swap blocks 10 ms and returns at a 60 Hz vblank.
     for (0..3) |_| {
-        latch.observe(t - 10_000_000, t, 300_000);
+        latch.observe(t - 10_000_000, t, 300_000, false);
         t += real;
     }
     try std.testing.expect(latch.period_ns > 16_000_000 and latch.period_ns < 17_300_000);
@@ -51,24 +51,24 @@ test "FrameLatch: frames at typing pace are not refresh samples" {
         var latch: FrameLatch = .init(case.hz);
         const start = latch.period_ns;
         // Starts 1 ms after a vblank, so every swap waits a trusted time.
-        runFrames(&latch, start * 10 + 1_000_000, case.gap_ns, start, 200);
+        runFrames(&latch, @as(u64, start) * 10 + 1_000_000, case.gap_ns, start, 200);
         try std.testing.expectEqual(start, latch.period_ns);
-        try std.testing.expectEqual(@as(u64, 0), latch.candidate_ns);
+        try std.testing.expectEqual(@as(u32, 0), latch.candidate_ns);
     }
 }
 
 test "FrameLatch: frames drawn every refresh keep the period" {
     var latch: FrameLatch = .init(165);
-    const refresh: u64 = 1_000_000_000 / 165;
-    runFrames(&latch, refresh * 10 + 1_000_000, refresh, refresh, 200);
+    const refresh: u32 = 1_000_000_000 / 165;
+    runFrames(&latch, @as(u64, refresh) * 10 + 1_000_000, refresh, refresh, 200);
     try std.testing.expect(latch.period_ns > refresh - refresh / 10 and latch.period_ns < refresh + refresh / 10);
 }
 
 test "FrameLatch: back-to-back frames correct a start that was too slow" {
     // Seeded for 60 Hz while the window refreshes at 165 Hz.
     var latch: FrameLatch = .init(60);
-    const refresh: u64 = 1_000_000_000 / 165;
-    runFrames(&latch, refresh * 10 + 1_000_000, refresh, refresh, 4);
+    const refresh: u32 = 1_000_000_000 / 165;
+    runFrames(&latch, @as(u64, refresh) * 10 + 1_000_000, refresh, refresh, 4);
     try std.testing.expect(latch.period_ns > refresh - refresh / 10 and latch.period_ns < refresh + refresh / 10);
 }
 
@@ -79,7 +79,7 @@ test "FrameLatch: no run of swaps takes the period past 50 ms" {
     var t: u64 = 1_000_000_000;
     var wait: u64 = 17_000_000;
     for (0..400) |_| {
-        latch.observe(t, t + wait, 300_000);
+        latch.observe(t, t + wait, 300_000, false);
         t += wait;
         wait = @min(wait + wait / 3, FrameLatch.max_period_ns);
         try std.testing.expect(latch.period_ns <= FrameLatch.max_period_ns);
@@ -90,12 +90,12 @@ test "FrameLatch: no run of swaps takes the period past 50 ms" {
 test "FrameLatch: one missed vblank does not change the period" {
     var latch: FrameLatch = .init(60);
     const p = latch.period_ns;
-    latch.observe(98_000_000, 100_000_000, 300_000);
+    latch.observe(98_000_000, 100_000_000, 300_000, false);
     // Two refreshes later: a missed vblank.
-    latch.observe(131_000_000, 133_333_334, 300_000);
+    latch.observe(131_000_000, 133_333_334, 300_000, false);
     try std.testing.expectEqual(p, latch.period_ns);
     // The next swap is one refresh on: still the same period.
-    latch.observe(148_000_000, 150_000_000, 300_000);
+    latch.observe(148_000_000, 150_000_000, 300_000, false);
     try std.testing.expect(latch.period_ns > p - 200_000 and latch.period_ns < p + 200_000);
 }
 
@@ -117,7 +117,6 @@ test "FrameLatch: a vblank left over from an idle gap draws immediately" {
 test "FrameLatch: a vblank inside two refreshes sleeps" {
     const latch: FrameLatch = .{
         .period_ns = 6_000_000,
-        .margin_ns = 1_500_000,
         .render_ns = 500_000,
         .next_vblank_ns = 9_000_000,
     };
@@ -129,7 +128,6 @@ test "FrameLatch: a vblank inside two refreshes sleeps" {
 test "FrameLatch: sleep leaves the margin and the last render before vblank" {
     const latch: FrameLatch = .{
         .period_ns = 6_000_000,
-        .margin_ns = 1_500_000,
         .render_ns = 1_000_000,
         .next_vblank_ns = 8_000_000,
     };
@@ -140,43 +138,38 @@ test "FrameLatch: sleep leaves the margin and the last render before vblank" {
 
 test "FrameLatch: a swap that waited anchors the next vblank" {
     var latch: FrameLatch = .{ .period_ns = 6_000_000 };
-    latch.observe(1_000_000, 7_000_000, 300_000);
+    latch.observe(1_000_000, 7_000_000, 300_000, false);
     try std.testing.expectEqual(@as(u64, 13_000_000), latch.next_vblank_ns);
-    try std.testing.expectEqual(false, latch.used_prediction);
 }
 
 test "FrameLatch: a swap that did not wait forgets the vblank" {
     var latch: FrameLatch = .{
         .period_ns = 6_000_000,
         .next_vblank_ns = 10_000_000,
-        .used_prediction = true,
     };
-    latch.observe(10_000_000, 10_040_000, 300_000);
+    latch.observe(10_000_000, 10_040_000, 300_000, true);
     try std.testing.expectEqual(@as(u64, 0), latch.next_vblank_ns);
-    try std.testing.expectEqual(@as(i64, -500_000), latch.shift_ns);
-    try std.testing.expectEqual(false, latch.used_prediction);
+    try std.testing.expectEqual(@as(i32, -500_000), latch.shift_ns);
     // The following block reanchors, and the missed aim draws earlier.
-    latch.observe(10_100_000, 16_100_000, 300_000);
+    latch.observe(10_100_000, 16_100_000, 300_000, false);
     try std.testing.expectEqual(@as(u64, 21_600_000), latch.next_vblank_ns);
 }
 
 test "FrameLatch: a long block after a prediction draws later next time" {
     var latch: FrameLatch = .{
         .period_ns = 6_000_000,
-        .margin_ns = 1_500_000,
         .last_vblank_ns = 1_000_000,
-        .used_prediction = true,
     };
     // Block is 5 ms, 3.5 ms past the margin. One step is capped at 0.2 ms.
-    latch.observe(2_000_000, 7_000_000, 300_000);
-    try std.testing.expectEqual(@as(i64, 200_000), latch.shift_ns);
+    latch.observe(2_000_000, 7_000_000, 300_000, true);
+    try std.testing.expectEqual(@as(i32, 200_000), latch.shift_ns);
     try std.testing.expectEqual(@as(u64, 13_200_000), latch.next_vblank_ns);
 }
 
 test "FrameLatch: the refresh period follows the gap between vblanks" {
     var latch: FrameLatch = .{ .period_ns = 6_000_000, .last_vblank_ns = 1_000_000 };
-    latch.observe(2_000_000, 7_060_606, 300_000);
-    try std.testing.expectEqual((6_000_000 * 7 + 6_060_606) / 8, latch.period_ns);
+    latch.observe(2_000_000, 7_060_606, 300_000, false);
+    try std.testing.expectEqual(@as(u32, (6_000_000 * 7 + 6_060_606) / 8), latch.period_ns);
 }
 
 test "PeriodicTimer: counts whole periods and keeps the remainder" {

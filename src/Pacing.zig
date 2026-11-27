@@ -14,10 +14,14 @@ blink_rapid: PeriodicTimer,
 pending: Effects = .of(.redraw),
 blink_on: bool = true,
 blink_rapid_on: bool = true,
+/// This draw was aimed at `latch.next_vblank_ns`. Cleared once the swap is
+/// observed, including when the frame had nothing dirty to swap.
+used_prediction: bool = false,
 
 comptime {
     std.debug.assert(@sizeOf(Effects) == 1);
-    std.debug.assert(@sizeOf(Pacing) == 144);
+    std.debug.assert(@sizeOf(FrameLatch) == 32);
+    std.debug.assert(@sizeOf(Pacing) == 112);
 }
 
 /// Bitset flags describing invalidation and side effects requested during an
@@ -72,47 +76,44 @@ pub const PeriodicTimer = struct {
 /// instead of a whole refresh. `next_vblank_ns == 0` means the next vblank
 /// is not known: startup, an idle gap, or a swap that did not wait.
 pub const FrameLatch = struct {
-    /// Nanoseconds between refreshes. Starts at the monitor's rate (`init`)
-    /// and follows the gap between two swaps that waited for consecutive
-    /// vblanks (`observe`).
-    period_ns: u64 = 1_000_000_000 / fallback_hz,
-    /// How long the swap should still block after the draw is submitted.
-    margin_ns: u64 = 1_500_000,
-    /// Recent build and draw time, kept so the wait ends early enough to
-    /// finish the frame inside the margin.
-    render_ns: u64 = 300_000,
     /// Awake-clock time of the next vblank, or 0 when it is not known.
     next_vblank_ns: u64 = 0,
     /// Last swap return that waited for a vblank, or 0.
     last_vblank_ns: u64 = 0,
-    /// Added to the vblank estimated from the last blocking swap. Positive
-    /// draws later. A swap that returns without waiting drives this down,
-    /// and the next frame is drawn at once so its block can reanchor.
-    shift_ns: i64 = 0,
+    /// Nanoseconds between refreshes. Starts at the monitor's rate (`init`)
+    /// and follows the gap between two swaps that waited for consecutive
+    /// vblanks (`observe`).
+    period_ns: u32 = 1_000_000_000 / fallback_hz,
+    /// Recent build and draw time, kept so the wait ends early enough to
+    /// finish the frame inside the margin.
+    render_ns: u32 = 300_000,
     /// A gap outside the range around `period_ns` (2-50 ms), kept until a
     /// second one agrees with it; then it replaces the period. 0 when none.
     /// Lets a wrong start (the window is not on the primary monitor, or
     /// moved) correct itself.
-    candidate_ns: u64 = 0,
-    /// This draw was aimed at `next_vblank_ns`. Cleared once the swap is
-    /// observed, including when the frame had nothing dirty to swap.
-    used_prediction: bool = false,
+    candidate_ns: u32 = 0,
+    /// Added to the vblank estimated from the last blocking swap. Positive
+    /// draws later. A swap that returns without waiting drives this down,
+    /// and the next frame is drawn at once so its block can reanchor.
+    shift_ns: i32 = 0,
 
     /// Used when the monitor's refresh rate is unknown.
     const fallback_hz = 60;
+    /// How long the swap should still block after the draw is submitted.
+    pub const margin_ns: u32 = 1_500_000;
     /// Refresh periods considered real: 500 Hz to 20 Hz.
-    pub const min_period_ns = 2_000_000;
-    pub const max_period_ns = 50_000_000;
+    pub const min_period_ns: u32 = 2_000_000;
+    pub const max_period_ns: u32 = 50_000_000;
 
     /// A latch for a display refreshing at `refresh_hz`, or at 60 Hz when
     /// that is unknown. The period adapts to the measured swaps either way.
     pub fn init(refresh_hz: ?u32) FrameLatch {
-        const hz: u64 = refresh_hz orelse fallback_hz;
-        return .{ .period_ns = 1_000_000_000 / @max(hz, 1) };
+        const hz: u32 = @max(refresh_hz orelse fallback_hz, 1);
+        return .{ .period_ns = 1_000_000_000 / hz };
     }
 
     fn leadNs(self: *const FrameLatch) u64 {
-        return self.margin_ns +| self.render_ns;
+        return @as(u64, margin_ns) + self.render_ns;
     }
 
     /// The stored vblank is still the upcoming refresh. Two periods covers
@@ -121,7 +122,7 @@ pub const FrameLatch = struct {
     pub fn pending(self: *const FrameLatch, now_ns: u64) bool {
         const vb = self.next_vblank_ns;
         if (vb == 0 or now_ns >= vb) return false;
-        return vb - now_ns <= self.period_ns *| 2;
+        return vb - now_ns <= @as(u64, self.period_ns) * 2;
     }
 
     /// Nanoseconds to sleep before drawing. Zero means draw now: the vblank
@@ -135,16 +136,21 @@ pub const FrameLatch = struct {
     }
 
     /// `render_ns` is the build and draw that just finished, before the swap.
+    /// `predicted` is true when this draw was aimed at `next_vblank_ns`.
     /// A swap that returns without waiting is not a vblank sample.
-    pub fn observe(self: *FrameLatch, swap_enter_ns: u64, swap_return_ns: u64, render_ns: u64) void {
-        const predicted = self.used_prediction;
-        self.used_prediction = false;
+    pub fn observe(
+        self: *FrameLatch,
+        swap_enter_ns: u64,
+        swap_return_ns: u64,
+        render_ns: u64,
+        predicted: bool,
+    ) void {
         if (swap_return_ns < swap_enter_ns) return;
         const block = swap_return_ns - swap_enter_ns;
 
         if (render_ns > 0 and render_ns < 20_000_000) {
-            self.render_ns = (self.render_ns *| 3 +| render_ns) / 4;
-            if (self.render_ns < 200_000) self.render_ns = 200_000;
+            const smoothed: u32 = @intCast((@as(u64, self.render_ns) * 3 + render_ns) / 4);
+            self.render_ns = @max(smoothed, 200_000);
         }
 
         // A real wait is longer than a scheduling hiccup. However long it
@@ -172,12 +178,12 @@ pub const FrameLatch = struct {
         }
         self.last_vblank_ns = swap_return_ns;
 
-        if (predicted and block > self.margin_ns +| 300_000) {
-            const extra = block - self.margin_ns;
+        if (predicted and block > @as(u64, margin_ns) + 300_000) {
+            const extra = block - margin_ns;
             self.bump(@intCast(@min(extra / 2, 200_000)));
-        } else if (predicted and self.margin_ns > block +| 300_000) {
-            const deficit = self.margin_ns - block;
-            self.bump(-@as(i64, @intCast(@min(deficit / 2, 200_000))));
+        } else if (predicted and margin_ns > block +| 300_000) {
+            const deficit = margin_ns - block;
+            self.bump(-@as(i32, @intCast(@min(deficit / 2, 200_000))));
         }
         self.arm(swap_return_ns);
     }
@@ -188,26 +194,27 @@ pub const FrameLatch = struct {
     /// swap stalled): it becomes the period only when the next such gap
     /// agrees within 10%. The period never leaves 2 to 50 ms.
     fn samplePeriod(self: *FrameLatch, gap: u64) void {
-        if (gap >= self.period_ns / 2 and gap <= self.period_ns + self.period_ns / 2) {
-            self.period_ns = std.math.clamp((self.period_ns *| 7 +| gap) / 8, min_period_ns, max_period_ns);
+        const period: u64 = self.period_ns;
+        if (gap >= period / 2 and gap <= period + period / 2) {
+            self.period_ns = @intCast(std.math.clamp((period * 7 + gap) / 8, min_period_ns, max_period_ns));
             self.candidate_ns = 0;
             return;
         }
         if (gap < min_period_ns or gap > max_period_ns) return;
+        const g: u32 = @intCast(gap);
         const prev = self.candidate_ns;
-        if (prev != 0 and @max(gap, prev) - @min(gap, prev) <= prev / 10) {
-            self.period_ns = (gap + prev) / 2;
+        if (prev != 0 and @max(g, prev) - @min(g, prev) <= prev / 10) {
+            self.period_ns = @intCast((@as(u64, g) + prev) / 2);
             self.candidate_ns = 0;
         } else {
-            self.candidate_ns = gap;
+            self.candidate_ns = g;
         }
     }
 
     /// Moves `shift_ns` and keeps it inside three milliseconds. A larger
     /// step walks the aim past the vblank; the swap then stops blocking.
-    fn bump(self: *FrameLatch, delta_ns: i64) void {
-        const sum = self.shift_ns +| delta_ns;
-        self.shift_ns = std.math.clamp(sum, -3_000_000, 3_000_000);
+    fn bump(self: *FrameLatch, delta_ns: i32) void {
+        self.shift_ns = std.math.clamp(self.shift_ns +| delta_ns, -3_000_000, 3_000_000);
     }
 
     fn arm(self: *FrameLatch, swap_return_ns: u64) void {
@@ -270,7 +277,7 @@ pub fn setBlinkPeriods(self: *Pacing, blink_ms: u64, blink_rapid_ms: u64) void {
 }
 
 pub fn beginWait(self: *Pacing, now_ns: u64) void {
-    self.latch.used_prediction = self.latch.pending(now_ns);
+    self.used_prediction = self.latch.pending(now_ns);
 }
 
 pub fn sleepNs(self: *const Pacing, now_ns: u64) u64 {
@@ -278,11 +285,13 @@ pub fn sleepNs(self: *const Pacing, now_ns: u64) u64 {
 }
 
 pub fn observeSwap(self: *Pacing, enter_ns: u64, return_ns: u64, render_ns: u64) void {
-    self.latch.observe(enter_ns, return_ns, render_ns);
+    const predicted = self.used_prediction;
+    self.used_prediction = false;
+    self.latch.observe(enter_ns, return_ns, render_ns, predicted);
 }
 
 pub fn cancelPrediction(self: *Pacing) void {
-    self.latch.used_prediction = false;
+    self.used_prediction = false;
 }
 
 pub fn hasRedraw(self: *const Pacing) bool {
