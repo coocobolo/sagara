@@ -11,7 +11,7 @@ const Visibility = Pointer.Visibility;
 
 test "Pointer.Visibility: typing while unfocused or in a modal does not hide" {
     const typing_only: Visibility.Rules = .{ .mode = .on_typing, .timeout_ms = null };
-    var vis: Visibility = .{ .visible = .{} };
+    var vis: Visibility = .shown;
     try std.testing.expect(!vis.onTyping(typing_only, .{ .focused = false, .modal_active = false }));
     try std.testing.expect(!vis.onTyping(typing_only, .{ .focused = true, .modal_active = true }));
     try std.testing.expect(vis.isVisible());
@@ -30,9 +30,9 @@ test "Pointer.Visibility: typing auto-hide, idle timeout, and modal/focus restor
     const unfocused: State = .{ .focused = false, .modal_active = false };
     const modal: State = .{ .focused = true, .modal_active = true };
 
-    var vis: Visibility = .{ .visible = .{} };
+    var vis: Visibility = .shown;
     try testing.expect(vis.isVisible());
-    try testing.expectEqual(@as(usize, 16), @sizeOf(Visibility));
+    try testing.expectEqual(@as(usize, 8), @sizeOf(Visibility));
 
     // `never` keeps the pointer visible when typing.
     try testing.expect(!vis.onTyping(never_off, active));

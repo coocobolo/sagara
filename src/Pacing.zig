@@ -36,6 +36,7 @@ pub const EffectBits = packed struct(u8) {
     _pad: u2 = 0,
 };
 
+/// Packed 1-byte bitset of `EffectBits`.
 pub const Effects = IntegerSet(EffectBits);
 
 const invalidation_mask: Effects = .initMany(&.{ .redraw, .renderer_dirty });
@@ -227,6 +228,8 @@ pub const FrameLatch = struct {
     }
 };
 
+/// Initializes frame pacing with the configured blink intervals, monitor
+/// refresh rate (or 60 Hz fallback), and current monotonic timestamp.
 pub fn init(
     blink_ms: u64,
     blink_rapid_ms: u64,
@@ -271,43 +274,52 @@ pub fn tick(self: *Pacing, dt_ms: u64) Effects {
     return if (changed) .of(.redraw) else .empty;
 }
 
+/// Updates both normal and rapid blink intervals (e.g. after a config reload).
 pub fn setBlinkPeriods(self: *Pacing, blink_ms: u64, blink_rapid_ms: u64) void {
     self.blink.setPeriod(blink_ms);
     self.blink_rapid.setPeriod(blink_rapid_ms);
 }
 
+/// Records whether the upcoming frame wait is aimed at a predicted vblank.
 pub fn beginWait(self: *Pacing, now_ns: u64) void {
     self.used_prediction = self.latch.pending(now_ns);
 }
 
+/// Returns nanoseconds to sleep before drawing the next frame (0 means draw now).
 pub fn sleepNs(self: *const Pacing, now_ns: u64) u64 {
     return self.latch.sleepNs(now_ns);
 }
 
+/// Feeds the completed swap's timestamps and render duration back into the vblank latch.
 pub fn observeSwap(self: *Pacing, enter_ns: u64, return_ns: u64, render_ns: u64) void {
     const predicted = self.used_prediction;
     self.used_prediction = false;
     self.latch.observe(enter_ns, return_ns, render_ns, predicted);
 }
 
+/// Clears the active prediction flag when a scheduled frame had nothing dirty to swap.
 pub fn cancelPrediction(self: *Pacing) void {
     self.used_prediction = false;
 }
 
+/// Returns true when a redraw is pending.
 pub fn hasRedraw(self: *const Pacing) bool {
     return self.pending.has(.redraw);
 }
 
+/// Returns whether a redraw was pending and clears the `.redraw` flag.
 pub fn consumeRedraw(self: *Pacing) bool {
     const had = self.pending.has(.redraw);
     self.pending.remove(.redraw);
     return had;
 }
 
+/// Returns true when renderer-side state (effects, scrollbar hover, config) requires a repaint.
 pub fn hasRendererDirty(self: *const Pacing) bool {
     return self.pending.has(.renderer_dirty);
 }
 
+/// Returns whether renderer state was dirty and clears the `.renderer_dirty` flag.
 pub fn consumeRendererDirty(self: *Pacing) bool {
     const had = self.pending.has(.renderer_dirty);
     self.pending.remove(.renderer_dirty);

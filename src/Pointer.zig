@@ -21,9 +21,9 @@ const MouseButton = term.MouseButton;
 const Pointer = @This();
 
 last_click_pos: Selection.Position = .empty,
-visibility: Visibility = .{ .visible = .{} },
 last_click_ms: f64 = 0,
 scroll_accumulator_y: f64 = 0,
+visibility: Visibility = .shown,
 x: f32 = 0,
 y: f32 = 0,
 scrollbar_drag_offset_y: f32 = 0,
@@ -45,10 +45,11 @@ link_hint_visible: bool = false,
 scrollbar_dragging: bool = false,
 
 comptime {
-    std.debug.assert(@sizeOf(Visibility) == 16);
-    std.debug.assert(@sizeOf(Pointer) == 88);
+    std.debug.assert(@sizeOf(Visibility) == 8);
+    std.debug.assert(@sizeOf(Pointer) == 80);
 }
 
+/// Terminal grid dimensions and top-left pixel origin after inner padding.
 pub const GridLayout = struct {
     cols: u16,
     rows: u16,
@@ -56,20 +57,27 @@ pub const GridLayout = struct {
     origin_y: u16,
 };
 
+/// Hyperlink cell armed on Ctrl+press and activated on matching release.
 pub const PendingLink = struct {
     row: u16,
     col: u16,
     id: u16,
 };
 
+/// Pointer visibility state machine for typing auto-hide and idle timeout.
 pub const Visibility = union(enum) {
     visible: Visible,
     hidden,
 
+    /// Default visible state with zero accumulated idle time.
+    pub const shown: Visibility = .{ .visible = .{} };
+
+    /// Payload while the pointer is visible, tracking idle milliseconds (up to ~49.7 days).
     pub const Visible = struct {
-        idle_ms: u64 = 0,
+        idle_ms: u32 = 0,
     };
 
+    /// Configured auto-hide mode and optional idle timeout.
     pub const Rules = struct {
         mode: Config.Window.MouseAutoHide,
         timeout_ms: ?u64 = null,
@@ -90,8 +98,11 @@ pub const Visibility = union(enum) {
         }
     };
 
+    /// Sentinel wake deadline returned when no idle hide is scheduled.
     pub const default_wake_ms = std.math.maxInt(u64);
 
+    /// Hides the pointer on keyboard input when `.on_typing` is active and not suspended.
+    /// Returns true if visibility changed.
     pub fn onTyping(self: *Visibility, rules: Rules, window: State) bool {
         if (rules.mode != .on_typing or window.suspended()) return false;
 
@@ -104,10 +115,12 @@ pub const Visibility = union(enum) {
         }
     }
 
+    /// Ensures the pointer is visible and resets its idle counter.
+    /// Returns true if visibility changed from hidden to visible.
     pub fn show(self: *Visibility) bool {
         switch (self.*) {
             .hidden => {
-                self.* = .{ .visible = .{} };
+                self.* = .shown;
                 return true;
             },
             .visible => |*v| {
@@ -117,6 +130,8 @@ pub const Visibility = union(enum) {
         }
     }
 
+    /// Advances the idle timer by `dt_ms`, hiding on timeout or restoring when
+    /// suspended/disabled. Returns true if visibility changed.
     pub fn tick(self: *Visibility, dt_ms: u64, rules: Rules, window: State) bool {
         const is_suspended = window.suspended();
         const is_disabled = rules.disabled();
@@ -125,7 +140,7 @@ pub const Visibility = union(enum) {
             // Come back when auto-hide is paused, or when hiding is disabled.
             .hidden => {
                 if (is_suspended or is_disabled) {
-                    self.* = .{ .visible = .{} };
+                    self.* = .shown;
                     return true;
                 }
                 return false;
@@ -139,7 +154,8 @@ pub const Visibility = union(enum) {
                     v.idle_ms = 0;
                     return false;
                 };
-                v.idle_ms +|= dt_ms;
+                const dt_u32: u32 = @intCast(@min(dt_ms, std.math.maxInt(u32)));
+                v.idle_ms +|= dt_u32;
                 if (v.idle_ms >= limit) {
                     self.* = .hidden;
                     return true;
@@ -149,6 +165,7 @@ pub const Visibility = union(enum) {
         }
     }
 
+    /// Milliseconds until the pointer should hide, or `default_wake_ms` if no timer is active.
     pub fn wakeMs(self: Visibility, rules: Rules, window: State) u64 {
         if (window.suspended()) return default_wake_ms;
         const limit = rules.timeout_ms orelse default_wake_ms;
@@ -158,20 +175,24 @@ pub const Visibility = union(enum) {
         };
     }
 
+    /// Returns true when the pointer is currently visible.
     pub fn isVisible(self: Visibility) bool {
         return self == .visible;
     }
 };
 
+/// Returns true when the pointer is currently visible.
 pub fn isVisible(self: *const Pointer) bool {
     return self.visibility.isVisible();
 }
 
+/// Restores pointer visibility and emits `.pointer_visibility` to sync the window.
 pub fn show(self: *Pointer) Pacing.Effects {
     _ = self.visibility.show();
     return .of(.pointer_visibility);
 }
 
+/// Updates pointer coordinates and restores visibility when the pointer moved.
 pub fn onMove(self: *Pointer, x: f64, y: f64) Pacing.Effects {
     const new_x: f32 = @floatCast(x);
     const new_y: f32 = @floatCast(y);
@@ -185,16 +206,19 @@ pub fn onMove(self: *Pointer, x: f64, y: f64) Pacing.Effects {
     return .empty;
 }
 
+/// Applies typing auto-hide rules and emits `.pointer_visibility` if visibility changed.
 pub fn onTyping(self: *Pointer, rules: Visibility.Rules, window: Visibility.State) Pacing.Effects {
     if (self.visibility.onTyping(rules, window)) return .of(.pointer_visibility);
     return .empty;
 }
 
+/// Advances pointer idle tracking and emits `.pointer_visibility` if visibility changed.
 pub fn tickIdle(self: *Pointer, dt_ms: u64, rules: Visibility.Rules, window: Visibility.State) Pacing.Effects {
     if (self.visibility.tick(dt_ms, rules, window)) return .of(.pointer_visibility);
     return .empty;
 }
 
+/// Returns milliseconds until the next pointer idle hide event.
 pub fn wakeMs(self: *const Pointer, rules: Visibility.Rules, window: Visibility.State) u64 {
     return self.visibility.wakeMs(rules, window);
 }
@@ -228,6 +252,7 @@ pub fn updateMods(self: *Pointer, event: PlatformEvents.KeyEvent) Pacing.Effects
     return .empty;
 }
 
+/// Clears tracked modifier state (e.g. when the window loses focus).
 pub fn clearMods(self: *Pointer) void {
     self.mods_down = .{};
 }
@@ -265,11 +290,13 @@ pub fn mouseButtonOf(button: PlatformEvents.MouseButton) MouseButton {
     };
 }
 
+/// Updates the held-buttons mask for a platform mouse button press or release.
 pub fn trackButton(self: *Pointer, button: PlatformEvents.MouseButton, press: bool) void {
     const held = mouseButtonOf(button);
     if (press) self.held.press(held) else self.held.release(held);
 }
 
+/// Encodes keyboard modifiers into the VT mouse-report modifier bitfield.
 pub fn vtModByte(mods: Modifiers) u8 {
     var m: u8 = 0;
     if (mods.shift) m |= 4;
