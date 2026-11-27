@@ -62,6 +62,7 @@ const input = rex.input;
 const Binding = input.Binding;
 
 const Pty = rex.termio.Pty;
+const process = @import("termio/process.zig");
 const latency_trace = rex.driver.latency_trace;
 
 const Theme = rex.terminal.Theme;
@@ -647,15 +648,20 @@ pub fn init(
     defer block.deinit(gpa);
 
     // Without a configured program, the user's shell, like other terminals.
-    const login_shell = try gpa.dupeZ(u8, defaultShell(envmap.get("SHELL"), passwdShell()));
+    const login_shell = try gpa.dupeSentinel(u8, process.defaultShell(envmap.get("SHELL"), process.passwdShell()), 0);
     defer gpa.free(login_shell);
 
     // A [shell] setting that can't start (a missing program or directory)
     // must not keep Rex from starting: fall back to the login shell in
     // Rex's own directory, and say so.
+    const shell_spec: process.ShellSpec = .{
+        .program = active_config.shell.program,
+        .arguments = active_config.shell.arguments,
+        .working_directory = active_config.shell.working_directory,
+    };
     var failure: ?rex.termio.pty.SpawnFailure = null;
-    var pty = spawnShell(gpa, io, active_config.shell, login_shell, block.slice, &failure) catch |err| switch (err) {
-        error.SpawnFailed => if (isDefaultShell(active_config.shell)) {
+    var pty = process.spawnShell(gpa, io, shell_spec, login_shell, block.slice, &failure) catch |err| switch (err) {
+        error.SpawnFailed => if (shell_spec.isDefault()) {
             if (failure) |f| log.err("the shell failed to start: {f}", .{f}) else log.err("the shell failed to start: {}", .{err});
             return err;
         } else blk: {
@@ -666,7 +672,7 @@ pub fn init(
                 "[shell] failed to start; started the login shell instead";
             log.err("{s}", .{message});
             startup_banner = PendingAlert.init(.err, "Shell error", message);
-            break :blk try spawnShell(gpa, io, .{}, login_shell, block.slice, &failure);
+            break :blk try process.spawnShell(gpa, io, .{}, login_shell, block.slice, &failure);
         },
         else => return err,
     };
@@ -2378,11 +2384,11 @@ fn resolveExe(self: *const App, buf: *[std.fs.max_path_bytes]u8, label: []const 
 fn openToolWindow(self: *App, subcommand: []const u8, label: []const u8) void {
     var exe_buf: [std.fs.max_path_bytes]u8 = undefined;
     const exe = self.resolveExe(&exe_buf, label);
-    const child = spawnDetached(self.io, &.{ exe, subcommand }, .inherit) catch |err| {
+    const child = process.spawnDetached(self.io, &.{ exe, subcommand }, .inherit) catch |err| {
         log.err("{s}: cannot start {s}: {}", .{ label, exe, err });
         return;
     };
-    reapDetached(child, label);
+    process.reapDetached(child, label);
 }
 
 /// Starts another rex as a separate process in the shell's working
@@ -2401,56 +2407,16 @@ fn openNewWindow(self: *App) void {
     else
         null;
 
-    const child = spawnDetached(self.io, &.{exe}, if (shell_cwd) |path| .{ .path = path } else .inherit) catch |err| retry: {
+    const child = process.spawnDetached(self.io, &.{exe}, if (shell_cwd) |path| .{ .path = path } else .inherit) catch |err| retry: {
         if (shell_cwd == null) break :retry err;
         log.warn("new window: cannot start in the shell's directory ({}), retrying here", .{err});
-        break :retry spawnDetached(self.io, &.{exe}, .inherit);
+        break :retry process.spawnDetached(self.io, &.{exe}, .inherit);
     } catch |err| {
         log.err("new window: cannot start {s}: {}", .{ exe, err });
         return;
     };
 
-    reapDetached(child, "new window");
-}
-
-fn reapDetached(child: std.process.Child, label: []const u8) void {
-    const child_pid = child.id orelse return;
-    reapInBackground(child_pid) catch |err| {
-        log.warn("{s}: no reaper thread ({}); pid {d} stays a zombie until rex exits", .{ label, err, child_pid });
-    };
-}
-
-/// Waits for child `pid` on a detached thread, so it leaves no zombie.
-/// If this process exits first, init adopts and reaps the child instead.
-///
-/// The thread keeps the default stack size. glibc puts static TLS on
-/// each thread's stack, and rex's TLS (about 256 KiB, mostly std's
-/// signal stack) does not fit a small stack: pthread_create then fails
-/// with EINVAL, which std.Thread.spawn treats as unreachable and panics.
-fn reapInBackground(pid: posix.pid_t) std.Thread.SpawnError!void {
-    const reaper = try std.Thread.spawn(.{}, reapChild, .{pid});
-    reaper.detach();
-}
-
-fn spawnDetached(io: std.Io, argv: []const []const u8, cwd: std.process.Child.Cwd) std.process.SpawnError!std.process.Child {
-    return std.process.spawn(io, .{
-        .argv = argv,
-        .cwd = cwd,
-        .stdin = .ignore,
-        .stdout = .ignore,
-        .stderr = .ignore,
-        // Its own process group, so a hangup or Ctrl+C aimed at this
-        // rex's group does not reach the child.
-        .pgid = 0,
-    });
-}
-
-fn reapChild(pid: posix.pid_t) void {
-    var status: c_int = undefined;
-    while (true) {
-        const rc = system.waitpid(pid, &status, 0);
-        if (rc == pid or posix.errno(rc) != .INTR) return;
-    }
+    process.reapDetached(child, "new window");
 }
 
 /// Returns the terminal view to the live position after input is written to
@@ -2468,64 +2434,6 @@ fn snapToLiveView(self: *App) void {
     }
 
     self.needs_redraw = true;
-}
-
-/// Starts `shell` in a new pty and waits until its program replaced the
-/// child, so a failed `chdir` or `execve` is `error.SpawnFailed` here, with
-/// the failed step in `failure`. The argv array is freed on return: the
-/// child got its own copy at fork.
-fn spawnShell(
-    gpa: std.mem.Allocator,
-    io: std.Io,
-    shell: Config.Shell,
-    login_shell: [:0]const u8,
-    envp: [*:null]const ?[*:0]const u8,
-    failure: *?rex.termio.pty.SpawnFailure,
-) !Pty {
-    const argv = try gpa.allocSentinel(?[*:0]const u8, 1 + shell.arguments.len, null);
-    defer gpa.free(argv);
-    argv[0] = shell.program orelse login_shell;
-    for (shell.arguments, argv[1..]) |argument, *slot| slot.* = argument;
-
-    const termio: rex.termio.pty.SpawnOption = .default;
-    var pty = try Pty.spawn(.{
-        .argv = argv.ptr,
-        .capture_stdout = termio.capture_stdout,
-        .cols = termio.cols,
-        .cwd = if (shell.working_directory) |dir| dir.ptr else null,
-        .envp = envp,
-        .o_flags = termio.o_flags,
-        .rows = termio.rows,
-    });
-    errdefer pty.close(io);
-    pty.waitForSpawn() catch |err| {
-        failure.* = pty.failure;
-        return err;
-    };
-    return pty;
-}
-
-fn isDefaultShell(shell: Config.Shell) bool {
-    return shell.program == null and shell.arguments.len == 0 and shell.working_directory == null;
-}
-
-/// The shell to start when `[shell] program` isn't set: `$SHELL`, else the
-/// user's login shell from the passwd database, else /bin/sh. A relative or
-/// empty path doesn't count.
-fn defaultShell(env_shell: ?[]const u8, passwd_shell: ?[]const u8) []const u8 {
-    for ([_]?[]const u8{ env_shell, passwd_shell }) |candidate| {
-        const path = candidate orelse continue;
-        if (std.fs.path.isAbsolute(path)) return path;
-    }
-    return "/bin/sh";
-}
-
-/// The current user's login shell, or null. Points into libc's static
-/// passwd entry: valid until the next getpw* call, so copy it before then.
-fn passwdShell() ?[]const u8 {
-    if (!is_posix) return null;
-    const entry = std.c.getpwuid(std.c.getuid()) orelse return null;
-    return std.mem.span(entry.shell orelse return null);
 }
 
 /// Whether the config names a font. The built-in defaults don't: Rex has no
@@ -3511,11 +3419,11 @@ fn activateHyperlink(self: *App, uri: []const u8) void {
         (if (builtin.os.tag == .macos) "open" else "xdg-open")
     else
         option.open_command;
-    const child = spawnDetached(self.io, &.{ command, uri }, .inherit) catch |err| {
+    const child = process.spawnDetached(self.io, &.{ command, uri }, .inherit) catch |err| {
         log.err("hyperlink: cannot open {s}: {}", .{ command, err });
         return;
     };
-    reapDetached(child, "hyperlink");
+    process.reapDetached(child, "hyperlink");
 }
 
 fn reportMouseButton(self: *App, col: u16, row: u16, button: PlatformEvents.MouseButton, mod_byte: u8, press: bool) void {
@@ -4175,28 +4083,6 @@ test "PeriodicTimer: any period works, not only the defaults" {
     try std.testing.expectEqual(332, timer.remaining());
 }
 
-test "reapInBackground: reaps a finished child without a zombie" {
-    const child = try std.process.spawn(std.testing.io, .{
-        .argv = &.{"true"},
-        .stdin = .ignore,
-        .stdout = .ignore,
-        .stderr = .ignore,
-    });
-    const pid = child.id.?;
-    try reapInBackground(pid);
-
-    // A zombie still answers kill(pid, 0); a reaped child does not.
-    var tries: usize = 0;
-    while (true) : (tries += 1) {
-        posix.kill(pid, @enumFromInt(0)) catch |err| {
-            try std.testing.expectEqual(error.ProcessNotFound, err);
-            return;
-        };
-        if (tries == 200) return error.ChildNotReaped;
-        std.Io.sleep(std.testing.io, .fromMilliseconds(10), .awake) catch {};
-    }
-}
-
 test "clipboardAction: writes and reads follow the policy" {
     const write: rex.driver.ClipboardRequest = .{ .write = .{ .targets = .{ .clipboard = true }, .data = "hi" } };
     const primary: rex.driver.ClipboardRequest = .{ .write = .{ .targets = .{ .primary = true }, .data = "hi" } };
@@ -4672,33 +4558,6 @@ test "App: routeKeyToUi unified dispatcher consumes modal keys and suppresses te
         char_sent = true;
     }
     try testing.expect(char_sent);
-}
-
-test "defaultShell: $SHELL, then the passwd shell, then /bin/sh" {
-    try std.testing.expectEqualStrings("/bin/zsh", defaultShell("/bin/zsh", "/bin/bash"));
-    try std.testing.expectEqualStrings("/bin/bash", defaultShell(null, "/bin/bash"));
-    try std.testing.expectEqualStrings("/bin/bash", defaultShell("zsh", "/bin/bash"));
-    try std.testing.expectEqualStrings("/bin/bash", defaultShell("", "/bin/bash"));
-    try std.testing.expectEqualStrings("/bin/sh", defaultShell(null, null));
-    try std.testing.expectEqualStrings("/bin/sh", defaultShell("", ""));
-}
-
-test "spawnShell: a missing program or directory fails to spawn, the defaults start" {
-    const gpa = std.testing.allocator;
-    const io = std.testing.io;
-    const envp: [*:null]const ?[*:0]const u8 = &.{null};
-
-    var failure: ?rex.termio.pty.SpawnFailure = null;
-    try std.testing.expectError(error.SpawnFailed, spawnShell(gpa, io, .{ .program = "/nonexistent/rex-test-shell" }, "/bin/sh", envp, &failure));
-    try std.testing.expectEqual(.execve, failure.?.stage);
-    try std.testing.expectError(error.SpawnFailed, spawnShell(gpa, io, .{ .working_directory = "/nonexistent/rex-test-dir" }, "/bin/sh", envp, &failure));
-    try std.testing.expectEqual(.chdir, failure.?.stage);
-
-    // The fallback: no program (the login shell) and no directory.
-    var pty = try spawnShell(gpa, io, .{ .arguments = &.{ "-c", "exit 0" } }, "/bin/sh", envp, &failure);
-    pty.close(io);
-    try std.testing.expect(!isDefaultShell(.{ .arguments = &.{"-l"} }));
-    try std.testing.expect(isDefaultShell(.{}));
 }
 
 test "App: a config reload starts from the defaults, in its own arena" {
