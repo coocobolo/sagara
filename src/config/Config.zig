@@ -167,7 +167,7 @@ pub const Window = struct {
     /// When to hide the mouse pointer over the terminal.
     mouse_auto_hide: window_types.MouseAutoHide = .on_typing,
     /// Inactivity duration in milliseconds before hiding the mouse pointer, or null to disable.
-    mouse_idle_timeout_ms: ?u64 = null,
+    mouse_idle_timeout_ms: ?u32 = null,
 
     pub const OnClose = enum {
         /// Show the quit dialog first.

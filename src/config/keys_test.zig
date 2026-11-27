@@ -689,7 +689,7 @@ test "apply: [window] inactive effects and mouse auto-hide keys" {
     try std.testing.expectApproxEqAbs(@as(f32, 0.4), config.window.inactive_dim_alpha, 1e-6);
     try std.testing.expectEqual(@as(u8, 16), config.window.inactive_blur_radius);
     try std.testing.expectEqual(window_types.MouseAutoHide.never, config.window.mouse_auto_hide);
-    try std.testing.expectEqual(@as(?u64, 3000), config.window.mouse_idle_timeout_ms);
+    try std.testing.expectEqual(@as(?u32, 3000), config.window.mouse_idle_timeout_ms);
 
     try std.testing.expectApproxEqAbs(@as(f32, 0.95), config.window.effectiveBackgroundAlpha(true), 1e-6);
     try std.testing.expectApproxEqAbs(@as(f32, 0.75), config.window.effectiveBackgroundAlpha(false), 1e-6);
@@ -705,7 +705,7 @@ test "apply: [window] inactive effects and mouse auto-hide keys" {
     try std.testing.expect(!config.window.effectiveInactiveBlur(false));
 
     try applyText(&config, .window, "mouse_idle_timeout", "none");
-    try std.testing.expectEqual(@as(?u64, null), config.window.mouse_idle_timeout_ms);
+    try std.testing.expectEqual(@as(?u32, null), config.window.mouse_idle_timeout_ms);
     try applyText(&config, .window, "mouse_auto_hide", "default");
     try std.testing.expectEqual(window_types.MouseAutoHide.on_typing, config.window.mouse_auto_hide);
 

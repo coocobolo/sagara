@@ -46,6 +46,7 @@ scrollbar_dragging: bool = false,
 
 comptime {
     std.debug.assert(@sizeOf(Visibility) == 8);
+    std.debug.assert(@sizeOf(Visibility.Rules) == 12);
     std.debug.assert(@sizeOf(PendingLink) == 6);
     std.debug.assert(@sizeOf(Pointer) == 72);
 }
@@ -90,7 +91,7 @@ pub const Visibility = union(enum) {
     /// Configured auto-hide mode and optional idle timeout.
     pub const Rules = struct {
         mode: Config.Window.MouseAutoHide,
-        timeout_ms: ?u64 = null,
+        timeout_ms: ?u32 = null,
 
         /// Hiding is fully disabled: the pointer never hides on its own.
         fn disabled(self: Rules) bool {
@@ -178,7 +179,7 @@ pub const Visibility = union(enum) {
     /// Milliseconds until the pointer should hide, or `default_wake_ms` if no timer is active.
     pub fn wakeMs(self: Visibility, rules: Rules, window: State) u64 {
         if (window.suspended()) return default_wake_ms;
-        const limit = rules.timeout_ms orelse default_wake_ms;
+        const limit: u64 = if (rules.timeout_ms) |t| t else default_wake_ms;
         return switch (self) {
             .hidden => std.math.maxInt(u64),
             .visible => |v| if (limit > v.idle_ms) limit - v.idle_ms else 1,
