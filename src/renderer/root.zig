@@ -26,6 +26,7 @@ test {
     _ = @import("frame_test.zig");
     _ = @import("kit_painter_test.zig");
     _ = @import("scrollbar_test.zig");
+    _ = @import("view_options_test.zig");
     _ = @import("selection_test.zig");
     _ = @import("shader_test.zig");
     std.testing.refAllDecls(@This());

@@ -30,6 +30,7 @@ const unicode = rex.unicode;
 
 const renderer_mod = rex.renderer;
 const decoration_config = @import("renderer/decoration_config.zig");
+const view_options = @import("renderer/view_options.zig");
 const Atlas = renderer_mod.Atlas;
 const Window = @import("platform/Window.zig");
 const Platform = @import("platform/Platform.zig");
@@ -716,10 +717,10 @@ pub fn init(
     var renderer: RendererType = try .init(.{
         .background = active_config.window.background,
         .font_metrics = rasterizer.metrics,
-        .cursor = rendererCursorOption(active_config.cursor),
+        .cursor = view_options.cursor(active_config.cursor),
         .decoration = decoration_option,
-        .scrollbar = rendererScrollbarOption(active_config.scrollbar),
-        .selection = rendererSelectionOption(active_config.selection),
+        .scrollbar = view_options.scrollbar(active_config.scrollbar),
+        .selection = view_options.selection(active_config.selection),
         .modal_blur = active_config.window.modal.blur,
         .modal_blur_radius = active_config.window.modal.blur_radius,
         // The renderer stores the configured effects; `draw` applies the
@@ -2165,9 +2166,9 @@ pub fn reloadConfig(self: *App) void {
     self.background_color = resolved_theme.background.toNormalizedRgba(
         self.config.window.effectiveBackgroundAlpha(self.window_focused),
     );
-    self.renderer.setSelectionOption(rendererSelectionOption(self.config.selection));
-    self.renderer.setScrollbarOption(rendererScrollbarOption(self.config.scrollbar));
-    self.renderer.setCursorOption(rendererCursorOption(self.config.cursor));
+    self.renderer.setSelectionOption(view_options.selection(self.config.selection));
+    self.renderer.setScrollbarOption(view_options.scrollbar(self.config.scrollbar));
+    self.renderer.setCursorOption(view_options.cursor(self.config.cursor));
     self.blink.setPeriod(self.config.cursor.blink_interval_ms);
     self.blink_rapid.setPeriod(self.config.cursor.rapid_blink_interval_ms);
     self.updateScrollbarHover();
@@ -4750,47 +4751,6 @@ test "App: a config reload starts from the defaults, in its own arena" {
     try testing.expectEqual(base.keymap.ptr, second.config.keymap.ptr);
 }
 
-/// Maps `Config.Selection` into the renderer's `Selection.Option`.
-fn rendererSelectionOption(sel: Config.Selection) renderer_mod.Selection.Option {
-    var out: renderer_mod.Selection.Option = .default;
-    out.fill_color[3] = sel.opacity;
-    out.border_color = sel.border_color.toNormalizedRgba(sel.border_opacity);
-    out.border_width = sel.border_width;
-    out.border_style = sel.border_style;
-    out.radius = sel.radius;
-    out.blur_radius = sel.blur_radius;
-    return out;
-}
-
-/// Maps `Config.Cursor` into the renderer's `Cursor.Option`.
-pub fn rendererCursorOption(cur: Config.Cursor) renderer_mod.Cursor.Option {
-    return .{
-        .radius = cur.radius,
-        .underline_frac = cur.underline_thickness,
-        .bar_frac = cur.beam_thickness,
-        .bar_offset_y = cur.underline_position,
-        .alpha = cur.opacity,
-        .hollow_border_width = cur.hollow_border_width,
-    };
-}
-
-/// Maps `Config.Scrollbar` into the renderer's `Scrollbar.Option`.
-fn rendererScrollbarOption(sb: Config.Scrollbar) renderer_mod.Scrollbar.Option {
-    var out: renderer_mod.Scrollbar.Option = .default;
-    out.width = sb.width;
-    out.hover_width = sb.hover_width;
-    out.gap = sb.gap;
-    out.min_thumb_height = sb.min_thumb_height;
-    out.radius = sb.radius;
-    out.lerp_speed = sb.animation_speed;
-    out.auto_hide = sb.auto_hide;
-    out.auto_hide_alpha = sb.auto_hide_opacity;
-    out.track_color = sb.track_color.toNormalizedRgba(sb.track_opacity);
-    out.thumb_color = sb.thumb_color.toNormalizedRgba(sb.thumb_opacity);
-    out.thumb_hover_color = sb.thumb_hover_color.toNormalizedRgba(sb.thumb_hover_opacity);
-    return out;
-}
-
 pub fn kitOverlayOptions(ui: Config.Ui, win: Config.Window) KitOverlay.Options {
     return .{
         .ui = ui,
@@ -5046,69 +5006,6 @@ fn loadAsciiFrames(gpa: std.mem.Allocator, io: std.Io, maybe_path: ?[*:0]const u
         log.warn("invalid ASCII animation file {s}: {t}; falling back to built-in scene", .{ path, err });
         return null;
     };
-}
-
-test "rendererSelectionOption: maps Config.Selection onto renderer Selection.Option" {
-    const testing = std.testing;
-    const def = rendererSelectionOption(.default);
-    try testing.expectEqual(renderer_mod.Selection.Option.default, def);
-
-    const custom: Config.Selection = .{
-        .classifier = .default,
-        .opacity = 0.75,
-        .border_color = .{ .r = 0xFF, .g = 0x80, .b = 0x00 },
-        .border_opacity = 0.5,
-        .border_width = 2.0,
-        .border_style = .split,
-        .radius = 6.0,
-        .blur_radius = 12,
-    };
-    const mapped = rendererSelectionOption(custom);
-    try testing.expectApproxEqAbs(@as(f32, 0.75), mapped.fill_color[3], 1e-6);
-    try testing.expectApproxEqAbs(@as(f32, 1.0), mapped.border_color[0], 1e-6);
-    try testing.expectApproxEqAbs(@as(f32, 128.0 / 255.0), mapped.border_color[1], 1e-6);
-    try testing.expectApproxEqAbs(@as(f32, 0.0), mapped.border_color[2], 1e-6);
-    try testing.expectApproxEqAbs(@as(f32, 0.5), mapped.border_color[3], 1e-6);
-    try testing.expectApproxEqAbs(@as(f32, 2.0), mapped.border_width, 1e-6);
-    try testing.expectEqual(renderer_mod.Selection.BorderStyle.split, mapped.border_style);
-    try testing.expectApproxEqAbs(@as(f32, 6.0), mapped.radius, 1e-6);
-    try testing.expectEqual(@as(u8, 12), mapped.blur_radius);
-}
-
-test "rendererScrollbarOption: maps Config.Scrollbar onto renderer Scrollbar.Option" {
-    const testing = std.testing;
-    const def = rendererScrollbarOption(.default);
-    try testing.expectEqual(renderer_mod.Scrollbar.Option.default, def);
-
-    const custom: Config.Scrollbar = .{
-        .width = 7.0,
-        .hover_width = 11.0,
-        .gap = 3.0,
-        .min_thumb_height = 28.0,
-        .radius = 6.0,
-        .auto_hide = false,
-        .auto_hide_opacity = 0.4,
-        .track_color = .{ .r = 0x10, .g = 0x20, .b = 0x30 },
-        .track_opacity = 0.3,
-        .thumb_color = .{ .r = 0x40, .g = 0x50, .b = 0x60 },
-        .thumb_opacity = 0.65,
-        .thumb_hover_color = .{ .r = 0x80, .g = 0x90, .b = 0xA0 },
-        .thumb_hover_opacity = 0.9,
-    };
-    const mapped = rendererScrollbarOption(custom);
-    try testing.expectApproxEqAbs(@as(f32, 7.0), mapped.width, 1e-6);
-    try testing.expectApproxEqAbs(@as(f32, 11.0), mapped.hover_width, 1e-6);
-    try testing.expectApproxEqAbs(@as(f32, 3.0), mapped.gap, 1e-6);
-    try testing.expectApproxEqAbs(@as(f32, 28.0), mapped.min_thumb_height, 1e-6);
-    try testing.expectApproxEqAbs(@as(f32, 6.0), mapped.radius, 1e-6);
-    try testing.expect(!mapped.auto_hide);
-    try testing.expectApproxEqAbs(@as(f32, 0.4), mapped.auto_hide_alpha, 1e-6);
-    try testing.expectApproxEqAbs(@as(f32, 16.0 / 255.0), mapped.track_color[0], 1e-6);
-    try testing.expectApproxEqAbs(@as(f32, 0.3), mapped.track_color[3], 1e-6);
-    try testing.expectApproxEqAbs(@as(f32, 64.0 / 255.0), mapped.thumb_color[0], 1e-6);
-    try testing.expectApproxEqAbs(@as(f32, 0.65), mapped.thumb_color[3], 1e-6);
-    try testing.expectApproxEqAbs(@as(f32, 128.0 / 255.0), mapped.thumb_hover_color[0], 1e-6);
-    try testing.expectApproxEqAbs(@as(f32, 0.9), mapped.thumb_hover_color[3], 1e-6);
 }
 
 test "kitOverlayOptions: maps overlay config sections onto KitOverlay options" {
