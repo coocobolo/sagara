@@ -8,6 +8,7 @@ const testing = std.testing;
 const Atlas = @import("renderer/Atlas.zig");
 const testGlContext = @import("platform/root.zig").testGlContext;
 const KitOverlay = @import("KitOverlay.zig");
+const Config = @import("config/Config.zig");
 const alert = @import("kit/alert.zig");
 const alert_dialog = @import("kit/alert_dialog.zig");
 const dialog = @import("kit/dialog.zig");
@@ -845,4 +846,79 @@ test "KitOverlay: head_tail and wide URI tooltip styles" {
         }
     }
     try testing.expect(saw_wide);
+}
+
+test "KitOverlay.Options.fromConfig: maps overlay, widget, motion, and focus config sections" {
+    var ui: Config.Ui = .{};
+    ui.animation_duration_ms = 420;
+    ui.focus_ring_width = 7;
+    ui.focus_ring_opacity = 80;
+
+    var win: Config.Window = .default;
+    win.banner.placement = .docked;
+    win.banner.position = .bottom_left;
+    win.banner.max_width = 700;
+    win.banner.margin = 12;
+    win.banner.padding = 18;
+    win.banner.slide_distance = 20;
+    win.toast.position = .top_center;
+    win.toast.layout = .expanded;
+    win.toast.width = 410;
+    win.toast.margin = 20;
+    win.toast.padding = 12;
+    win.toast.gap = 8;
+    win.toast.peek = 16;
+    win.toast.scale_step = 0.08;
+    win.toast.rise_distance = 24;
+    win.toast.glide_ms = 60;
+    win.modal.position = .top_center;
+    win.modal.margin = 28;
+    win.modal.padding = 18;
+    win.modal.gap = 10;
+    win.modal.backdrop_opacity = 0.5;
+    win.alert_dialog.width = 512;
+    win.wellbeing_widget = .{
+        .default_visible = true,
+        .anchor = .top_left,
+        .width = 180,
+        .height = 96,
+        .progress_style = .half_rings,
+        .tooltip = false,
+    };
+
+    const opts = KitOverlay.Options.fromConfig(ui, win);
+    try testing.expectEqual(@as(u32, 420), opts.ui.animation_duration_ms);
+    try testing.expectEqual(@as(u8, 7), opts.ui.focus_ring_width);
+    try testing.expectEqual(@as(u8, 80), opts.ui.focus_ring_opacity);
+
+    try testing.expectEqual(alert.Placement.docked, opts.banner.placement);
+    try testing.expectEqual(alert.Position.bottom_left, opts.banner.position);
+    try testing.expectApproxEqAbs(@as(f32, 700), opts.banner.max_width, 1e-6);
+    try testing.expectEqual(@as(u8, 12), opts.banner.margin);
+    try testing.expectEqual(@as(u8, 18), opts.banner.padding);
+    try testing.expectApproxEqAbs(@as(f32, 20), opts.banner.drop, 1e-6);
+
+    try testing.expectEqual(toast.Position.top_center, opts.toast.position);
+    try testing.expectEqual(toast.Layout.expanded, opts.toast.layout);
+    try testing.expectApproxEqAbs(@as(f32, 410), opts.toast.width, 1e-6);
+    try testing.expectEqual(@as(u8, 20), opts.toast.margin);
+    try testing.expectEqual(@as(u8, 12), opts.toast.padding);
+    try testing.expectEqual(@as(u8, 8), opts.toast.gap);
+    try testing.expectEqual(@as(u8, 16), opts.toast.peek);
+    try testing.expectApproxEqAbs(@as(f32, 0.08), opts.toast.scale_step, 1e-6);
+    try testing.expectApproxEqAbs(@as(f32, 24), opts.toast.rise_distance, 1e-6);
+    try testing.expectEqual(@as(u32, 60), opts.toast.glide_ms);
+
+    try testing.expectEqual(dialog.Position.top_center, opts.dialog.position);
+    try testing.expectApproxEqAbs(@as(f32, 512), opts.dialog.width, 1e-6);
+    try testing.expectEqual(@as(u8, 28), opts.dialog.margin);
+    try testing.expectEqual(@as(u8, 18), opts.dialog.padding);
+    try testing.expectEqual(@as(u8, 10), opts.dialog.gap);
+    try testing.expectEqual(@as(?u8, 128), opts.dialog.scrim_alpha);
+
+    try testing.expectEqual(.top_left, opts.wellbeing_widget.anchor);
+    try testing.expectEqual(@as(f32, 180), opts.wellbeing_widget.default_width);
+    try testing.expectEqual(@as(f32, 96), opts.wellbeing_widget.default_height);
+    try testing.expectEqual(.half_rings, opts.wellbeing_widget.progress_style);
+    try testing.expect(!opts.wellbeing_widget.tooltip);
 }

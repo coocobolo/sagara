@@ -29,7 +29,9 @@ const toast = @import("kit/toast.zig");
 const tooltip = @import("kit/tooltip.zig");
 const Tree = @import("kit/Tree.zig");
 const widget_mod = @import("kit/wellbeing_widget.zig");
-const Ui = @import("config/Config.zig").Ui;
+const Config = @import("config/Config.zig");
+const Ui = Config.Ui;
+const overlay_config = @import("config/overlay.zig");
 const hyperlink = @import("config/hyperlink.zig");
 
 const log = std.log.scoped(.kit_overlay);
@@ -118,7 +120,54 @@ pub const Options = struct {
     toast: toast.Option = .{},
     dialog: alert_dialog.Option = .{},
     wellbeing_widget: widget_mod.Option = .{},
+
+    /// Maps `[ui]` and window overlay config sections into `KitOverlay.Options`.
+    pub fn fromConfig(ui: Ui, win: Config.Window) Options {
+        return .{
+            .ui = ui,
+            .banner = .{
+                .max_width = win.banner.max_width,
+                .placement = win.banner.placement,
+                .position = win.banner.position,
+                .margin = win.banner.margin,
+                .padding = win.banner.padding,
+                .drop = win.banner.slide_distance,
+            },
+            .toast = .{
+                .width = win.toast.width,
+                .scale_step = win.toast.scale_step,
+                .position = win.toast.position,
+                .layout = win.toast.layout,
+                .margin = win.toast.margin,
+                .padding = win.toast.padding,
+                .gap = win.toast.gap,
+                .peek = win.toast.peek,
+                .rise_distance = win.toast.rise_distance,
+                .glide_ms = win.toast.glide_ms,
+            },
+            .dialog = .{
+                .width = win.alert_dialog.width,
+                .position = win.modal.position,
+                .margin = win.modal.margin,
+                .padding = win.modal.padding,
+                .gap = win.modal.gap,
+                .scrim_alpha = win.modal.backdropAlpha(),
+                .media = alertDialogMedia(win.alert_dialog.icon),
+            },
+            .wellbeing_widget = win.wellbeing_widget.toKitOption(),
+        };
+    }
 };
+
+/// Maps a configured alert-dialog icon choice onto `alert_dialog.Media`.
+pub fn alertDialogMedia(icon: overlay_config.AlertDialog.Icon) alert_dialog.Media {
+    return switch (icon) {
+        .warning => .warning,
+        .info => .info,
+        .@"error" => .err,
+        .none => .none,
+    };
+}
 
 /// Applies the user's `[ui]` and overlay settings, from the next frame on.
 pub fn configure(self: *KitOverlay, options: Options) void {

@@ -794,7 +794,7 @@ pub fn init(
     errdefer if (ascii_frames) |*frames| frames.deinit(gpa);
     var initial_pending_banner: ?PendingAlert = null;
     if (kit) |k| {
-        k.configure(kitOverlayOptions(active_config.ui, active_config.window));
+        k.configure(KitOverlay.Options.fromConfig(active_config.ui, active_config.window));
         if (active_config.wellbeing.enabled and active_config.window.wellbeing_widget.default_visible) {
             _ = k.toggleWellbeingWidget();
             _ = k.syncWellbeingWidget(wellbeingWidgetSnapshot(&wellbeing_state));
@@ -2173,7 +2173,7 @@ pub fn reloadConfig(self: *App) void {
     self.blink_rapid.setPeriod(self.config.cursor.rapid_blink_interval_ms);
     self.updateScrollbarHover();
     if (self.kit) |kit| {
-        kit.configure(kitOverlayOptions(self.config.ui, self.config.window));
+        kit.configure(KitOverlay.Options.fromConfig(self.config.ui, self.config.window));
         if (!self.config.window.banner.enabled) {
             self.pending_banner = null;
             if (kit.dismissAlert()) self.needs_redraw = true;
@@ -2698,7 +2698,7 @@ pub fn requestQuit(self: *App) void {
     const program = if (running) self.foregroundProgram(&name_buf) else null;
     var body_buf: [alert_dialog.body_capacity]u8 = undefined;
     if (kit.openDialog(.{
-        .media = alertDialogMedia(self.config.window.alert_dialog.icon).codepoint(icons.none),
+        .media = KitOverlay.alertDialogMedia(self.config.window.alert_dialog.icon).codepoint(icons.none),
         .title = "Close this window?",
         .body = quitDialogBodyFor(running, program, &body_buf),
         .actions = &quit_actions,
@@ -3179,7 +3179,7 @@ fn clipboardAskDialogRequest(
         .write, .none => icons.info,
     };
     return .{
-        .media = alertDialogMedia(icon).codepoint(fallback_icon),
+        .media = KitOverlay.alertDialogMedia(icon).codepoint(fallback_icon),
         .title = title,
         .body = clipboardAskBodyFor(pending, program, body_buf),
         .actions = &clipboard_actions,
@@ -4751,51 +4751,6 @@ test "App: a config reload starts from the defaults, in its own arena" {
     try testing.expectEqual(base.keymap.ptr, second.config.keymap.ptr);
 }
 
-pub fn kitOverlayOptions(ui: Config.Ui, win: Config.Window) KitOverlay.Options {
-    return .{
-        .ui = ui,
-        .banner = .{
-            .max_width = win.banner.max_width,
-            .placement = win.banner.placement,
-            .position = win.banner.position,
-            .margin = win.banner.margin,
-            .padding = win.banner.padding,
-            .drop = win.banner.slide_distance,
-        },
-        .toast = .{
-            .width = win.toast.width,
-            .scale_step = win.toast.scale_step,
-            .position = win.toast.position,
-            .layout = win.toast.layout,
-            .margin = win.toast.margin,
-            .padding = win.toast.padding,
-            .gap = win.toast.gap,
-            .peek = win.toast.peek,
-            .rise_distance = win.toast.rise_distance,
-            .glide_ms = win.toast.glide_ms,
-        },
-        .dialog = .{
-            .width = win.alert_dialog.width,
-            .position = win.modal.position,
-            .margin = win.modal.margin,
-            .padding = win.modal.padding,
-            .gap = win.modal.gap,
-            .scrim_alpha = win.modal.backdropAlpha(),
-            .media = alertDialogMedia(win.alert_dialog.icon),
-        },
-        .wellbeing_widget = win.wellbeing_widget.toKitOption(),
-    };
-}
-
-fn alertDialogMedia(icon: @import("config/overlay.zig").AlertDialog.Icon) alert_dialog.Media {
-    return switch (icon) {
-        .warning => .warning,
-        .info => .info,
-        .@"error" => .err,
-        .none => .none,
-    };
-}
-
 /// Explicit pacing and mode state for the fullscreen wellbeing ASCII overlay.
 pub const AsciiOverlayState = struct {
     time_ms: u64 = 0,
@@ -5006,53 +4961,6 @@ fn loadAsciiFrames(gpa: std.mem.Allocator, io: std.Io, maybe_path: ?[*:0]const u
         log.warn("invalid ASCII animation file {s}: {t}; falling back to built-in scene", .{ path, err });
         return null;
     };
-}
-
-test "kitOverlayOptions: maps overlay config sections onto KitOverlay options" {
-    const testing = std.testing;
-    var win: Config.Window = .default;
-    win.banner.placement = .docked;
-    win.banner.position = .bottom_left;
-    win.banner.max_width = 700;
-    win.banner.margin = 12;
-    win.banner.padding = 18;
-    win.toast.position = .top_center;
-    win.toast.layout = .expanded;
-    win.toast.width = 410;
-    win.toast.margin = 20;
-    win.toast.padding = 12;
-    win.toast.gap = 8;
-    win.toast.peek = 16;
-    win.toast.scale_step = 0.08;
-    win.modal.position = .top_center;
-    win.modal.margin = 28;
-    win.modal.padding = 18;
-    win.modal.gap = 10;
-    win.modal.backdrop_opacity = 0.5;
-    win.alert_dialog.width = 512;
-
-    const opts = kitOverlayOptions(.{}, win);
-    try testing.expectEqual(kit_alert.Placement.docked, opts.banner.placement);
-    try testing.expectEqual(kit_alert.Position.bottom_left, opts.banner.position);
-    try testing.expectApproxEqAbs(@as(f32, 700), opts.banner.max_width, 1e-6);
-    try testing.expectEqual(@as(u8, 12), opts.banner.margin);
-    try testing.expectEqual(@as(u8, 18), opts.banner.padding);
-
-    try testing.expectEqual(kit_toast.Position.top_center, opts.toast.position);
-    try testing.expectEqual(kit_toast.Layout.expanded, opts.toast.layout);
-    try testing.expectApproxEqAbs(@as(f32, 410), opts.toast.width, 1e-6);
-    try testing.expectEqual(@as(u8, 20), opts.toast.margin);
-    try testing.expectEqual(@as(u8, 12), opts.toast.padding);
-    try testing.expectEqual(@as(u8, 8), opts.toast.gap);
-    try testing.expectEqual(@as(u8, 16), opts.toast.peek);
-    try testing.expectApproxEqAbs(@as(f32, 0.08), opts.toast.scale_step, 1e-6);
-
-    try testing.expectEqual(@import("kit/dialog.zig").Position.top_center, opts.dialog.position);
-    try testing.expectApproxEqAbs(@as(f32, 512), opts.dialog.width, 1e-6);
-    try testing.expectEqual(@as(u8, 28), opts.dialog.margin);
-    try testing.expectEqual(@as(u8, 18), opts.dialog.padding);
-    try testing.expectEqual(@as(u8, 10), opts.dialog.gap);
-    try testing.expectEqual(@as(?u8, 128), opts.dialog.scrim_alpha);
 }
 
 test "focus gating: unfocused window skips toasts and defers banners until focused" {

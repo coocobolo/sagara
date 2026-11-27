@@ -135,46 +135,6 @@ test "gridLayout and cellPosAt: inner padding scales, shrinks on tiny windows, a
     try testing.expectEqual(.{ @as(u16, 2), @as(u16, 3) }, App.cellPosAt(45, 75, 20, 10, 10, 20, 220, 200));
 }
 
-test "kitOverlayOptions: forwards [wellbeing.widget] options to KitOverlay" {
-    const testing = std.testing;
-    var win: Config.Window = .default;
-    win.wellbeing_widget = .{
-        .default_visible = true,
-        .anchor = .top_left,
-        .width = 180,
-        .height = 96,
-        .progress_style = .half_rings,
-        .tooltip = false,
-    };
-
-    const opts = App.kitOverlayOptions(.{}, win);
-    try testing.expectEqual(.top_left, opts.wellbeing_widget.anchor);
-    try testing.expectEqual(@as(f32, 180), opts.wellbeing_widget.default_width);
-    try testing.expectEqual(@as(f32, 96), opts.wellbeing_widget.default_height);
-    try testing.expectEqual(.half_rings, opts.wellbeing_widget.progress_style);
-    try testing.expect(!opts.wellbeing_widget.tooltip);
-}
-
-test "kitOverlayOptions: forwards stage 4 motion and focus keys" {
-    const testing = std.testing;
-    var ui: Config.Ui = .{};
-    ui.animation_duration_ms = 420;
-    ui.focus_ring_width = 7;
-    ui.focus_ring_opacity = 80;
-    var win: Config.Window = .default;
-    win.toast.rise_distance = 24;
-    win.toast.glide_ms = 60;
-    win.banner.slide_distance = 20;
-
-    const opts = App.kitOverlayOptions(ui, win);
-    try testing.expectEqual(@as(u32, 420), opts.ui.animation_duration_ms);
-    try testing.expectEqual(@as(u8, 7), opts.ui.focus_ring_width);
-    try testing.expectEqual(@as(u8, 80), opts.ui.focus_ring_opacity);
-    try testing.expectEqual(@as(f32, 24), opts.toast.rise_distance);
-    try testing.expectEqual(@as(u32, 60), opts.toast.glide_ms);
-    try testing.expectEqual(@as(f32, 20), opts.banner.drop);
-}
-
 test "AsciiOverlayState: mode resolution honors enabled opt-out, trigger, and focus" {
     const testing = std.testing;
     const State = App.AsciiOverlayState;
