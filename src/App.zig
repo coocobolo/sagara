@@ -114,24 +114,37 @@ pub const SharedModes = rex.driver.SharedModes;
 pub const InputEvent = rex.driver.InputEvent;
 pub const resolveAnchor = rex.driver.resolveAnchor;
 
+/// Cold startup, environment, and config-reload metadata kept off `App`'s
+/// hot per-frame layout. Heap-allocated in `init` and destroyed in `deinit`.
+const Cold = struct {
+    /// XDG / platform application directories. Owned, released in `deinit`.
+    dirs: rex.dirs.Application,
+    /// Watches the user config file for live reload.
+    config_watcher: ?rex.config.Watcher = null,
+    /// Arena holding strings and merged keymaps allocated during config load;
+    /// swapped wholesale on reload and freed in `deinit`.
+    config_arena: std.heap.ArenaAllocator,
+    /// The user config file: the `--config` path, else `<config dir>/config`.
+    /// Owned, freed in `deinit`.
+    config_path: []const u8,
+    /// `$HOME`, for `~/` paths in config files. Owned, freed in `deinit`.
+    home_dir: []const u8,
+    /// How rex was started, for when `/proc/self/exe` cannot be read.
+    argv0: []const u8,
+    /// Built-in defaults every config is built from. Static, owned by the
+    /// caller of `init`.
+    base_config: *const Config,
+};
+
 allocator: std.mem.Allocator,
 atlas: Atlas,
 
-/// The active config: `base_config` with the system and user config files
-/// applied. Everything applying the files allocates (the font path, the
-/// merged keymap) lives in `config_arena`; a reload builds a new config in
-/// a new arena and frees the old one as a whole.
+/// The active config: `cold.base_config` with the system and user config
+/// files applied. Everything applying the files allocates (the font path,
+/// the merged keymap) lives in `cold.config_arena`.
 config: Config,
-config_arena: std.heap.ArenaAllocator,
-/// The built-in defaults every config is built from. Static, owned by the
-/// caller of `init`.
-base_config: *const Config,
-config_watcher: ?rex.config.Watcher = null,
-/// The user config file: the --config path, else <config dir>/config.
-/// Owned, freed in `deinit`.
-config_path: []const u8,
-/// `$HOME`, for `~/` paths in config files. Owned, freed in `deinit`.
-home_dir: []const u8,
+/// Cold startup, environment, and reload metadata; owned and freed in `deinit`.
+cold: *Cold,
 background_color: [4]f32,
 
 rasterizer: Rasterizer,
@@ -182,15 +195,16 @@ selection: rex.Selection = .empty,
 // Font state
 /// Current font size, in logical pixels (pixels at 100% scale).
 font_size: u32,
-font_size_pending: ?u32 = null,
+/// Queued logical font size to apply on the next loop turn; `0` means none.
+font_size_pending: u32 = 0,
 /// The window's display scale (1.0 at 100%). Every size in logical pixels
 /// is multiplied by it on the way to the screen: today the font, later UI
 /// geometry too.
 content_scale: f32,
-/// A scale reported by the content-scale callback, applied by
+/// Scale reported by the content-scale callback, applied by
 /// `applyContentScale` from the framebuffer-size callback that follows it,
-/// or from the event loop when no size change follows.
-content_scale_pending: ?f32 = null,
+/// or from the event loop when no size change follows; `0` means none.
+content_scale_pending: f32 = 0,
 
 // Modal dialog, OSC 52 clipboard, and banner state
 modal: Modal,
@@ -204,11 +218,6 @@ wellbeing_sync_error: ?wellbeing.Wellbeing.SyncError = null,
 frame_buffer_size: Dimension(u16),
 /// Top-left pixel origin of cell `(0, 0)` within the framebuffer (scaled inner padding).
 grid_origin: [2]f32 = .{ 0.0, 0.0 },
-
-// Environment data
-dirs: rex.dirs.Application,
-/// How rex was started, for when /proc/self/exe cannot be read.
-argv0: []const u8,
 
 fn awakeNs(io: std.Io) u64 {
     return @intCast(std.Io.Clock.Timestamp.now(io, .awake).raw.toNanoseconds());
@@ -467,6 +476,18 @@ pub fn init(
     var modal: Modal = try .init(gpa, initial_pending_banner);
     errdefer modal.deinit(gpa);
 
+    const cold = try gpa.create(Cold);
+    errdefer gpa.destroy(cold);
+    cold.* = .{
+        .dirs = dirs,
+        .config_watcher = watcher,
+        .config_arena = config_arena,
+        .config_path = user_cfg_path,
+        .home_dir = home_dir,
+        .argv0 = argv0,
+        .base_config = config,
+    };
+
     self.* = .{
         .io = io,
         .driver = driver,
@@ -482,19 +503,13 @@ pub fn init(
             now_ns,
         ),
         .background_color = resolved_theme.background.toNormalizedRgba(background_alpha),
-        .dirs = dirs,
-        .argv0 = argv0,
         .allocator = gpa,
         .renderer = renderer,
         .rasterizer = rasterizer,
         .atlas = atlas,
         .frame_builder = frame_builder,
         .config = active_config,
-        .config_arena = config_arena,
-        .base_config = config,
-        .config_watcher = watcher,
-        .config_path = user_cfg_path,
-        .home_dir = home_dir,
+        .cold = cold,
         .font_size = active_config.font.size,
         .content_scale = content_scale,
         .wellbeing_state = wellbeing_state,
@@ -511,9 +526,9 @@ pub fn deinit(self: *App, gpa: std.mem.Allocator) void {
     // platform, so both must be joined before window/platform teardown.
     if (self.wellbeing_watch) |watch| watch.destroy(gpa);
     self.wellbeing_watch = null;
-    if (self.config_watcher) |*w| w.deinit();
-    gpa.free(self.config_path);
-    gpa.free(self.home_dir);
+    if (self.cold.config_watcher) |*w| w.deinit();
+    gpa.free(self.cold.config_path);
+    gpa.free(self.cold.home_dir);
 
     if (self.ascii_frames) |*frames| frames.deinit(gpa);
     self.ascii_frames = null;
@@ -540,15 +555,16 @@ pub fn deinit(self: *App, gpa: std.mem.Allocator) void {
     }
 
     // No toast: the window is closing.
-    self.wellbeing_state.sync(self.io, self.dirs.state, self.wallSeconds(), .merge) catch |err| {
-        log.err("cannot save wellbeing state in {s}: {t}", .{ self.wellbeing_state.stateDir(self.dirs.state), err });
+    self.wellbeing_state.sync(self.io, self.cold.dirs.state, self.wallSeconds(), .merge) catch |err| {
+        log.err("cannot save wellbeing state in {s}: {t}", .{ self.wellbeing_state.stateDir(self.cold.dirs.state), err });
     };
     self.wellbeing_state.close(self.io);
     gpa.destroy(self.wellbeing_state);
-    self.dirs.deinit(gpa);
+    self.cold.dirs.deinit(gpa);
     // Last: the window, rasterizer and driver above were set up from config
     // values that live here.
-    self.config_arena.deinit();
+    self.cold.config_arena.deinit();
+    gpa.destroy(self.cold);
 }
 
 fn applyEffects(self: *App, effects: Pacing.Effects) void {
@@ -661,14 +677,16 @@ pub fn run(self: *App) !void {
             break :start;
         }
 
-        if (self.content_scale_pending) |scale| {
+        if (self.content_scale_pending != 0) {
+            const scale = self.content_scale_pending;
+            self.content_scale_pending = 0;
             self.applyContentScale(scale);
-            self.content_scale_pending = null;
         }
 
-        if (self.font_size_pending) |size| {
+        if (self.font_size_pending != 0) {
+            const size = self.font_size_pending;
+            self.font_size_pending = 0;
             self.setFontSize(size);
-            self.font_size_pending = null;
         }
 
         if (self.kit) |kit| {
@@ -686,7 +704,7 @@ pub fn run(self: *App) !void {
             self.reloadConfig();
         }
 
-        if (self.config_watcher) |*w| {
+        if (self.cold.config_watcher) |*w| {
             if (w.checkChanged()) {
                 self.reloadConfig();
             }
@@ -1444,9 +1462,9 @@ fn startWellbeingWatch(gpa: std.mem.Allocator, state: *const wellbeing.Wellbeing
 fn syncWellbeing(self: *App, utc_s: i64) void {
     const saved_elsewhere = if (self.wellbeing_watch) |watch| watch.takeChanged() else false;
     const mode: wellbeing.Wellbeing.SyncMode = if (saved_elsewhere) .changed else .poll;
-    if (self.wellbeing_state.sync(self.io, self.dirs.state, utc_s, mode)) |_| {
+    if (self.wellbeing_state.sync(self.io, self.cold.dirs.state, utc_s, mode)) |_| {
         if (self.wellbeing_sync_error != null) {
-            log.info("wellbeing state in {s} is saved again", .{self.wellbeing_state.stateDir(self.dirs.state)});
+            log.info("wellbeing state in {s} is saved again", .{self.wellbeing_state.stateDir(self.cold.dirs.state)});
             self.notifySimple("Wellbeing data", "Saved again", .success);
         }
         self.wellbeing_sync_error = null;
@@ -1460,7 +1478,7 @@ fn syncWellbeing(self: *App, utc_s: i64) void {
 /// Clears the wellbeing data and deletes its state file. Returns false and
 /// reports the error when the file could not be deleted.
 fn purgeWellbeingHistory(self: *App) bool {
-    self.wellbeing_state.purgeHistory(self.io, self.dirs.state, self.wallSeconds()) catch |err| {
+    self.wellbeing_state.purgeHistory(self.io, self.cold.dirs.state, self.wallSeconds()) catch |err| {
         self.reportWellbeingError("delete", err);
         return false;
     };
@@ -1485,7 +1503,7 @@ fn reportWellbeingError(
     action: []const u8,
     err: wellbeing.Wellbeing.SyncError,
 ) void {
-    const dir = self.wellbeing_state.stateDir(self.dirs.state);
+    const dir = self.wellbeing_state.stateDir(self.cold.dirs.state);
     log.err("cannot {s} wellbeing state in {s}: {t}", .{ action, dir, err });
     var title_buf: [64]u8 = undefined;
     const title = std.fmt.bufPrint(&title_buf, "Couldn't {s} wellbeing data", .{action}) catch "Wellbeing data error";
@@ -1614,9 +1632,9 @@ pub fn reloadConfig(self: *App) void {
     // Built from the defaults, not on top of the current config, so a
     // setting removed from a file falls back to its default. The current
     // config stays valid until the swap below.
-    var loaded = Loaded.load(self.allocator, self.io, self.base_config, self.home_dir, &.{
+    var loaded = Loaded.load(self.allocator, self.io, self.cold.base_config, self.cold.home_dir, &.{
         .file(rex.config.paths.system),
-        .file(self.config_path),
+        .file(self.cold.config_path),
     }) catch |err| {
         var err_buf: [128]u8 = undefined;
         const err_msg = std.fmt.bufPrint(&err_buf, "Failed to apply: {}", .{err}) catch "Apply failed";
@@ -1643,7 +1661,7 @@ pub fn reloadConfig(self: *App) void {
         }
         return;
     }
-    useBuiltinFonts(self.io, loaded.arena.allocator(), &loaded, self.argv0) catch |err| switch (err) {
+    useBuiltinFonts(self.io, loaded.arena.allocator(), &loaded, self.cold.argv0) catch |err| switch (err) {
         error.OutOfMemory => {
             self.showAlert(.err, "Config error", "Out of memory");
             return;
@@ -1654,7 +1672,7 @@ pub fn reloadConfig(self: *App) void {
         },
         error.BuiltinFontMissing => {
             var buf: [128]u8 = undefined;
-            const face = missingBuiltinFace(self.io, loaded.arena.allocator(), self.argv0);
+            const face = missingBuiltinFace(self.io, loaded.arena.allocator(), self.cold.argv0);
             log.err("no font: set `file` in [font]; missing {s}", .{face});
             const name = std.fs.path.basename(face);
             const msg = std.fmt.bufPrint(&buf, "{s} is missing; set `file` in [font]", .{name}) catch "the built-in face is missing; set `file` in [font]";
@@ -1681,8 +1699,8 @@ pub fn reloadConfig(self: *App) void {
     // but never reads it after opening the file, so this is safe. A new
     // rasterizer (font size change below) gets the new path.
     const widget_default_visible_changed = self.config.window.wellbeing_widget.default_visible != new_config.window.wellbeing_widget.default_visible;
-    self.config_arena.deinit();
-    self.config_arena = loaded.takeArena();
+    self.cold.config_arena.deinit();
+    self.cold.config_arena = loaded.takeArena();
     self.config = new_config;
 
     // Live update renderer background color, alpha, and terminal theme
@@ -1759,7 +1777,7 @@ pub fn reloadConfig(self: *App) void {
     }
     // The state directory, file name or `enabled` may have changed.
     if (self.wellbeing_watch) |watch| watch.destroy(self.allocator);
-    self.wellbeing_watch = startWellbeingWatch(self.allocator, self.wellbeing_state, self.dirs.state);
+    self.wellbeing_watch = startWellbeingWatch(self.allocator, self.wellbeing_state, self.cold.dirs.state);
     // The keys accept only ASCII, so this fails only on a broken invariant;
     // keep the previous classifier then rather than lose word selection.
     if (unicode.Classifier.init(self.config.selection.classifier)) |classifier| {
@@ -1795,11 +1813,13 @@ fn handleAction(self: *App, action: rex.input.Action) void {
             self.applyEffects(.of(.redraw));
         },
         .increase_font_size => {
-            const target = (self.font_size_pending orelse self.font_size) +| self.config.font.size_step;
+            const base = if (self.font_size_pending != 0) self.font_size_pending else self.font_size;
+            const target = base +| self.config.font.size_step;
             self.font_size_pending = @min(target, self.config.font.max_size);
         },
         .decrease_font_size => {
-            const target = (self.font_size_pending orelse self.font_size) -| self.config.font.size_step;
+            const base = if (self.font_size_pending != 0) self.font_size_pending else self.font_size;
+            const target = base -| self.config.font.size_step;
             self.font_size_pending = @max(target, self.config.font.min_size);
         },
         .reset_font_size => {
@@ -1892,7 +1912,7 @@ fn resolveExe(self: *const App, buf: *[std.fs.max_path_bytes]u8, label: []const 
     // the working directory have become since rex started.
     const len = std.process.executablePath(self.io, buf) catch |err| {
         log.warn("{s}: executable path unavailable ({}), using argv[0]", .{ label, err });
-        return self.argv0;
+        return self.cold.argv0;
     };
     return buf[0..len];
 }
@@ -2981,8 +3001,9 @@ fn onFramebufferSize(self: *App, width: u32, height: u32) void {
     // causes (wl_window.c, fractionalScaleHandlePreferredScale). Applying
     // the scale first resizes the grid once, with the new font; otherwise
     // the pty sees an extra resize computed with the old cell size.
-    if (self.content_scale_pending) |scale| {
-        self.content_scale_pending = null;
+    if (self.content_scale_pending != 0) {
+        const scale = self.content_scale_pending;
+        self.content_scale_pending = 0;
         self.applyContentScale(scale);
     }
     // A no-op when applyContentScale already resized to this size.
