@@ -24,6 +24,7 @@ const system = posix.system;
 const rex = @import("root.zig");
 pub const KitOverlay = @import("KitOverlay.zig");
 const Pacing = @import("Pacing.zig");
+const Pointer = @import("Pointer.zig");
 const alert_dialog = @import("kit/alert_dialog.zig");
 const icons = @import("kit/icons.zig");
 
@@ -46,7 +47,6 @@ const SelectionState = renderer_mod.Selection.State;
 const Renderer = renderer_mod.Renderer;
 const dimension_mod = @import("dimension.zig");
 const Dimension = dimension_mod.Dimension;
-const saturate = @import("saturate.zig");
 const FrameBuilder = renderer_mod.Frame.Builder;
 const kit_alert = @import("kit/alert.zig");
 const kit_ascii_canvas = @import("kit/AsciiCanvas.zig");
@@ -69,8 +69,6 @@ const latency_trace = rex.driver.latency_trace;
 const Theme = rex.terminal.Theme;
 const Color = rex.terminal.cell.Color;
 const Terminal = rex.terminal.Terminal;
-const MouseButton = rex.terminal.term.MouseButton;
-const HeldButtons = rex.terminal.term.HeldButtons;
 const TermName = rex.terminal.term.TermName;
 const TerminalOption = rex.terminal.Option;
 const Screen = rex.terminal.screen.Screen;
@@ -177,35 +175,9 @@ window: Window,
 /// Owns the native platform process for this application's lifetime.
 platform: Platform,
 
-// Mouse reporting state
-mouse_x: f32 = 0,
-mouse_y: f32 = 0,
-/// Cell of the last button or motion report, so motion is reported once
-/// per cell.
-mouse_report_col: u16 = 0,
-mouse_report_row: u16 = 0,
-mouse_held: HeldButtons = .{},
-mouse_last_click_ms: f64 = 0,
-mouse_last_click_pos: rex.Selection.Position = .empty,
-mouse_click_count: u2 = 0,
-pointer_visibility: PointerVisibility = .{ .visible = .{} },
-/// Modifier state from key events, used for the link tooltip. The platform
-/// key query is not reliable on every backend; an event's own modifiers are.
-mods_down: rex.input.Modifiers = .{},
-/// Last resolved hover state, so a change in link or modifier repaints the
-/// tooltip without waiting for another event.
-link_hint_id: u16 = 0,
-link_hint_visible: bool = false,
-
-// Selection state
+// Pointer, hover, scroll, and selection state
+pointer: Pointer = .{},
 selection: rex.Selection = .empty,
-/// Pending Ctrl+click on a link: only opened if release lands on the same cell.
-pending_link: ?struct { row: u16, col: u16, id: u16 } = null,
-
-// Scrollbar and Scrolling state
-scroll_accumulator_y: f64 = 0,
-scrollbar_drag_offset_y: f32 = 0,
-scrollbar_dragging: bool = false,
 
 // Font state
 /// Current font size, in logical pixels (pixels at 100% scale).
@@ -243,129 +215,6 @@ clipboard_buf: *[terminal_option.max_clipboard_bytes + 1]u8,
 dirs: rex.dirs.Application,
 /// How rex was started, for when /proc/self/exe cannot be read.
 argv0: []const u8,
-
-pub const PointerVisibility = union(enum) {
-    visible: Visible,
-    hidden,
-
-    pub const Visible = struct {
-        idle_ms: u64 = 0,
-    };
-
-    pub const Rules = struct {
-        mode: Config.Window.MouseAutoHide,
-        timeout_ms: ?u64 = null,
-
-        /// Hiding is fully disabled: the pointer never hides on its own.
-        fn disabled(self: Rules) bool {
-            return self.mode == .never and self.timeout_ms == null;
-        }
-    };
-
-    /// Live window state. Changes every frame.
-    pub const State = struct {
-        focused: bool,
-        modal_active: bool = false,
-
-        fn suspended(self: State) bool {
-            return !self.focused or self.modal_active;
-        }
-    };
-
-    pub fn onTyping(self: *PointerVisibility, rules: Rules, window: State) bool {
-        if (rules.mode != .on_typing or window.suspended()) return false;
-
-        switch (self.*) {
-            .hidden => return false,
-            .visible => {
-                self.* = .hidden;
-                return true;
-            },
-        }
-    }
-
-    pub fn show(self: *PointerVisibility) bool {
-        switch (self.*) {
-            .hidden => {
-                self.* = .{ .visible = .{} };
-                return true;
-            },
-            .visible => |*v| {
-                v.idle_ms = 0;
-                return false;
-            },
-        }
-    }
-
-    pub fn tick(self: *PointerVisibility, dt_ms: u64, rules: Rules, window: State) bool {
-        const is_suspended = window.suspended();
-        const is_disabled = rules.disabled();
-
-        switch (self.*) {
-            // Come back when auto-hide is paused, or when hiding is disabled.
-            .hidden => {
-                if (is_suspended or is_disabled) {
-                    self.* = .{ .visible = .{} };
-                    return true;
-                }
-                return false;
-            },
-            .visible => |*v| {
-                if (is_suspended) {
-                    v.idle_ms = 0;
-                    return false;
-                }
-                const limit = rules.timeout_ms orelse {
-                    v.idle_ms = 0;
-                    return false;
-                };
-                v.idle_ms +|= dt_ms;
-                if (v.idle_ms >= limit) {
-                    self.* = .hidden;
-                    return true;
-                }
-                return false;
-            },
-        }
-    }
-
-    pub const default_wake_ms = std.math.maxInt(u64);
-
-    pub fn wakeMs(self: PointerVisibility, rules: Rules, window: State) u64 {
-        if (window.suspended()) return default_wake_ms;
-        const limit = rules.timeout_ms orelse default_wake_ms;
-        return switch (self) {
-            .hidden => std.math.maxInt(u64),
-            .visible => |v| if (limit > v.idle_ms) limit - v.idle_ms else 1,
-        };
-    }
-
-    pub fn isVisible(self: PointerVisibility) bool {
-        return self == .visible;
-    }
-};
-
-/// Resolves the window pointer shape from the topmost hit surface.
-pub fn resolvePointerShape(
-    kit_pointer: ?rex.kit.Tree.PointerShape,
-    modal_active: bool,
-    scrollbar_active: bool,
-    mouse_reporting: bool,
-    shift_held: bool,
-    link_hover: bool,
-) Window.PointerShape {
-    if (kit_pointer) |kp| return switch (kp) {
-        .arrow => .arrow,
-        .hand => .hand,
-        .text => .text,
-    };
-    if (modal_active or scrollbar_active) return .arrow;
-    // A link under the pointer is clickable with Ctrl even during mouse
-    // reporting, so it keeps the hand over the terminal's text shape.
-    if (link_hover) return .hand;
-    if (mouse_reporting and !shift_held) return .arrow;
-    return .text;
-}
 
 fn awakeNs(io: std.Io) u64 {
     return @intCast(std.Io.Clock.Timestamp.now(io, .awake).raw.toNanoseconds());
@@ -707,6 +556,7 @@ pub fn deinit(self: *App, gpa: std.mem.Allocator) void {
 
 fn applyEffects(self: *App, effects: Pacing.Effects) void {
     self.pacing.mark(effects);
+    if (effects.has(.pointer_visibility)) self.window.setPointerVisible(self.pointer.isVisible());
     if (effects.has(.recheck_clipboard)) self.maybeOpenClipboardDialog();
 }
 
@@ -874,25 +724,22 @@ fn syncWindowEffects(self: *App) void {
 }
 
 fn showPointer(self: *App) void {
-    _ = self.pointer_visibility.show();
-    self.window.setPointerVisible(true);
+    self.applyEffects(self.pointer.show());
 }
 
 fn hidePointerOnTyping(self: *App) void {
     if (self.hasModalOverlay()) return;
-    if (self.pointer_visibility.onTyping(
+    self.applyEffects(self.pointer.onTyping(
         .{
             .mode = self.config.window.mouse_auto_hide,
             .timeout_ms = self.config.window.mouse_idle_timeout_ms,
         },
         .{ .focused = self.window_focused },
-    )) {
-        self.window.setPointerVisible(false);
-    }
+    ));
 }
 
 fn tickPointerIdle(self: *App, dt_ms: u64) void {
-    if (self.pointer_visibility.tick(
+    self.applyEffects(self.pointer.tickIdle(
         dt_ms,
         .{
             .mode = self.config.window.mouse_auto_hide,
@@ -902,48 +749,34 @@ fn tickPointerIdle(self: *App, dt_ms: u64) void {
             .focused = self.window_focused,
             .modal_active = self.hasModalOverlay(),
         },
-    )) {
-        self.window.setPointerVisible(self.pointer_visibility.isVisible());
-    }
+    ));
 }
 
 /// The link id under the pointer in `frame`, or 0 for no linked cell.
 fn hoveredLinkId(self: *App, frame: *const FrameType) u16 {
-    const col, const row = self.mouseCellPos(self.mouse_x, self.mouse_y);
+    const col, const row = self.mouseCellPos(self.pointer.x, self.pointer.y);
     return frame.styleOf(frame.cellAt(row, col)).linkId();
 }
 
 /// Whether the configured modifier for `show_targets` is down.
 fn linkHintEnabled(self: *App) bool {
-    if (!self.config.hyperlink.enabled) return false;
-    return switch (self.config.hyperlink.show_targets) {
-        .never => false,
-        .always => true,
-        .ctrl => self.mods_down.ctrl,
-        .cmd => self.mods_down.super,
-        .alt => self.mods_down.alt,
-        .shift => self.mods_down.shift,
-    };
+    return self.pointer.linkHintEnabled(self.config.hyperlink);
 }
 
 fn updatePointerShape(self: *App, shift_held: bool) void {
     const kit_pointer = if (self.kit) |kit|
-        kit.pointerShape(self.mouse_x / self.content_scale, self.mouse_y / self.content_scale)
+        kit.pointerShape(self.pointer.x / self.content_scale, self.pointer.y / self.content_scale)
     else
         null;
-    const scrollbar_active = self.scrollbar_dragging or self.renderer.scrollbar.hover;
+    const scrollbar_active = self.pointer.scrollbar_dragging or self.renderer.scrollbar.hover;
     const mouse_reporting = self.driver.getModes().mouse_reporting;
     const frame = self.driver.getFrame();
     const link = self.hoveredLinkId(frame);
     const link_hover = link != 0 and frame.hyperlink(link) != null;
     const hint_visible = link_hover and self.linkHintEnabled() and
         !self.hasModalOverlay() and !scrollbar_active;
-    if (link != self.link_hint_id or hint_visible != self.link_hint_visible) {
-        self.link_hint_id = link;
-        self.link_hint_visible = hint_visible;
-        self.applyEffects(.of(.redraw));
-    }
-    const shape = resolvePointerShape(
+    self.applyEffects(self.pointer.updateLinkHint(link, hint_visible));
+    const shape = Pointer.resolveShape(
         kit_pointer,
         self.hasModalOverlay(),
         scrollbar_active,
@@ -984,7 +817,7 @@ fn renderFrame(self: *App) !bool {
     // no hover underline either.
     const clickable_hover = if (current_frame.hyperlink(hovered_link) != null) hovered_link else 0;
     self.frame_builder.hovered_link = if (self.hasModalOverlay() or
-        self.scrollbar_dragging or self.renderer.scrollbar.hover) 0 else clickable_hover;
+        self.pointer.scrollbar_dragging or self.renderer.scrollbar.hover) 0 else clickable_hover;
 
     var frame = try self.frame_builder.build(
         self.allocator,
@@ -1038,15 +871,15 @@ fn renderFrame(self: *App) !bool {
 
     var link_hint: ?KitOverlay.LinkHint = null;
     if (self.linkHintEnabled() and !self.hasModalOverlay() and
-        !self.scrollbar_dragging and !self.renderer.scrollbar.hover and !ascii_ready)
+        !self.pointer.scrollbar_dragging and !self.renderer.scrollbar.hover and !ascii_ready)
     {
         if (hovered_link != 0) if (current_frame.hyperlink(hovered_link)) |uri| {
             link_hint = .{
                 .uri = uri,
                 .style = self.config.hyperlink.target_style,
                 .layout = self.config.hyperlink.tooltip,
-                .x = self.mouse_x / self.content_scale,
-                .y = self.mouse_y / self.content_scale,
+                .x = self.pointer.x / self.content_scale,
+                .y = self.pointer.y / self.content_scale,
             };
         };
     }
@@ -1161,7 +994,7 @@ fn waitForNextEvent(self: *App, had_data: bool) void {
     );
     other_ms = @min(
         other_ms,
-        self.pointer_visibility.wakeMs(
+        self.pointer.wakeMs(
             .{
                 .timeout_ms = self.config.window.mouse_idle_timeout_ms,
                 .mode = self.config.window.mouse_auto_hide,
@@ -1290,69 +1123,6 @@ fn ringBell(self: *App) void {
     self.window.ringBell(self.config.window.bell.volume);
 }
 
-pub const GridLayout = struct {
-    cols: u16,
-    rows: u16,
-    origin_x: u16,
-    origin_y: u16,
-};
-
-/// Converts logical padding pixels into physical framebuffer pixels at `content_scale`.
-pub fn scaledPaddingPx(logical_px: u16, content_scale: f32) u16 {
-    if (logical_px == 0) return 0;
-    const scale: f32 = if (content_scale > 0) content_scale else 1.0;
-    const scaled = @round(@as(f32, @floatFromInt(logical_px)) * scale);
-    return @intFromFloat(std.math.clamp(scaled, 0.0, @as(f32, @floatFromInt(std.math.maxInt(u16)))));
-}
-
-/// Computes terminal grid dimensions and top-left pixel origin after applying
-/// symmetric inner padding, shrinking padding when needed to keep at least one
-/// cell whenever the framebuffer is at least one cell wide/tall.
-pub fn gridLayout(
-    fb_w: u16,
-    fb_h: u16,
-    cell_w: u16,
-    cell_h: u16,
-    pad_x: u16,
-    pad_y: u16,
-    max_cols: u16,
-    max_rows: u16,
-) GridLayout {
-    if (cell_w == 0 or cell_h == 0) return .{ .cols = 0, .rows = 0, .origin_x = 0, .origin_y = 0 };
-    const eff_x = @min(pad_x, (fb_w -| cell_w) / 2);
-    const eff_y = @min(pad_y, (fb_h -| cell_h) / 2);
-    const inner_w = fb_w -| (eff_x *| 2);
-    const inner_h = fb_h -| (eff_y *| 2);
-    return .{
-        .cols = @min(inner_w / cell_w, max_cols),
-        .rows = @min(inner_h / cell_h, max_rows),
-        .origin_x = eff_x,
-        .origin_y = eff_y,
-    };
-}
-
-/// Maps physical framebuffer pointer coordinates onto a grid cell `(col, row)`
-/// relative to `(origin_x, origin_y)`.
-pub fn cellPosAt(
-    xpos: f32,
-    ypos: f32,
-    origin_x: f32,
-    origin_y: f32,
-    cell_w: u16,
-    cell_h: u16,
-    max_cols: u16,
-    max_rows: u16,
-) struct { u16, u16 } {
-    if (cell_w == 0 or cell_h == 0 or max_cols == 0 or max_rows == 0) return .{ 0, 0 };
-    const local_x = @max(0.0, xpos - origin_x);
-    const local_y = @max(0.0, ypos - origin_y);
-    const max_x: u32 = @as(u32, max_cols - 1) * @as(u32, cell_w);
-    const max_y: u32 = @as(u32, max_rows - 1) * @as(u32, cell_h);
-    const col: u16 = @intCast(saturate.floatToInt(u32, local_x, 0, max_x) / cell_w);
-    const row: u16 = @intCast(saturate.floatToInt(u32, local_y, 0, max_y) / cell_h);
-    return .{ col, row };
-}
-
 pub fn handleResize(self: *App, dimension: Dimension(u16)) void {
     const frame_buffer_width = dimension.width;
     const frame_buffer_height = dimension.height;
@@ -1365,9 +1135,9 @@ pub fn handleResize(self: *App, dimension: Dimension(u16)) void {
     const cell_height = self.rasterizer.cell_height;
     if (cell_width == 0 or cell_height == 0) return;
 
-    const pad_x = scaledPaddingPx(self.config.window.padding_x, self.content_scale);
-    const pad_y = scaledPaddingPx(self.config.window.padding_y, self.content_scale);
-    const layout = gridLayout(
+    const pad_x = Pointer.scaledPaddingPx(self.config.window.padding_x, self.content_scale);
+    const pad_y = Pointer.scaledPaddingPx(self.config.window.padding_y, self.content_scale);
+    const layout = Pointer.gridLayout(
         frame_buffer_width,
         frame_buffer_height,
         cell_width,
@@ -2661,33 +2431,11 @@ fn onText(self: *App, codepoint: u21) void {
     }
 }
 
-/// A modifier's own key event carries the state before that event, so Ctrl
-/// press reports ctrl = false. Fold the transition in to keep `mods_down`
-/// aligned with what is actually held.
-fn modsAfterEvent(event: PlatformEvents.KeyEvent) rex.input.Modifiers {
-    var mods = event.mods;
-    if (!event.key.isModifier()) return mods;
-    const down = event.action != .release;
-    switch (event.key) {
-        .left_shift, .right_shift => mods.shift = down,
-        .left_control, .right_control => mods.ctrl = down,
-        .left_alt, .right_alt => mods.alt = down,
-        .left_super, .right_super => mods.super = down,
-        else => {},
-    }
-    return mods;
-}
-
 fn onKey(self: *App, event: PlatformEvents.KeyEvent) void {
     // Every key event carries the modifiers held at that moment, including
     // modifier releases. Keep our own copy for the link tooltip and repaint
     // when it changes.
-    const mods = modsAfterEvent(event);
-    const mods_bits: u8 = @bitCast(mods);
-    if (mods_bits != @as(u8, @bitCast(self.mods_down))) {
-        self.mods_down = mods;
-        self.applyEffects(.of(.redraw));
-    }
+    self.applyEffects(self.pointer.updateMods(event));
     if (event.action == .release) return;
     const pressed_at = if (latency_trace.enabled) latency_trace.now(self.io) else {};
     self.wellbeing_state.recordActivity();
@@ -2740,7 +2488,7 @@ fn onKey(self: *App, event: PlatformEvents.KeyEvent) void {
 }
 
 fn mouseCellPos(self: *App, xpos: f32, ypos: f32) struct { u16, u16 } {
-    return cellPosAt(
+    return Pointer.cellPosAt(
         xpos,
         ypos,
         self.grid_origin[0],
@@ -3103,57 +2851,6 @@ fn copySelectionToClipboard(self: *App) void {
     self.window.setClipboard(buf[0..len :0]);
 }
 
-/// The xterm report button for a platform button.
-fn mouseButtonOf(button: PlatformEvents.MouseButton) MouseButton {
-    return switch (button) {
-        .left => .left,
-        .middle => .middle,
-        .right => .right,
-    };
-}
-
-fn trackMouseButton(self: *App, button: PlatformEvents.MouseButton, press: bool) void {
-    const held = mouseButtonOf(button);
-    if (press) self.mouse_held.press(held) else self.mouse_held.release(held);
-}
-
-fn vtModByte(mods: input.Modifiers) u8 {
-    var m: u8 = 0;
-    if (mods.shift) m |= 4;
-    if (mods.alt) m |= 8;
-    if (mods.ctrl) m |= 16;
-    return m;
-}
-
-fn detectMouseClickKind(self: *App, anchor: i32, col: u16, mods: input.Modifiers, scroll_gen: i64, scrollback_used: i64) rex.Selection.Kind {
-    const now_ms = self.platform.now(self.io) * 1000.0;
-
-    self.mouse_click_count = blk: {
-        const prev_anchor = resolveAnchor(self.mouse_last_click_pos, scroll_gen, scrollback_used);
-        const same_spot = if (prev_anchor) |pca|
-            (pca == @as(i64, anchor) and self.mouse_last_click_pos.col == col)
-        else
-            false;
-
-        const within_time = (now_ms - self.mouse_last_click_ms) <= @as(f64, @floatFromInt(self.config.selection.mouse_double_click_interval_ms));
-
-        if (same_spot and within_time)
-            break :blk @min(self.mouse_click_count +| 1, 3)
-        else
-            break :blk 1;
-    };
-    self.mouse_last_click_ms = now_ms;
-    self.mouse_last_click_pos = .{ .row = anchor, .col = col, .captured_scroll_gen = scroll_gen };
-
-    const kind: rex.Selection.Kind = switch (self.mouse_click_count) {
-        1 => .character,
-        2 => .word,
-        3 => .line,
-        else => .character,
-    };
-    return if (mods.alt) .block else kind;
-}
-
 fn handleSelectionPress(self: *App, row: u16, col: u16, mods: input.Modifiers) void {
     const frame = self.driver.getFrame();
     const viewport_offset = @as(i32, @intCast(frame.viewport_offset));
@@ -3161,7 +2858,16 @@ fn handleSelectionPress(self: *App, row: u16, col: u16, mods: input.Modifiers) v
     const scroll_gen = frame.total_lines_scrolled;
     const scrollback_used = @as(i64, @intCast(frame.scrollback_used));
 
-    self.selection.kind = self.detectMouseClickKind(anchor, col, mods, scroll_gen, scrollback_used);
+    const now_ms = self.platform.now(self.io) * 1000.0;
+    self.selection.kind = self.pointer.detectClickKind(
+        anchor,
+        col,
+        now_ms,
+        self.config.selection.mouse_double_click_interval_ms,
+        scroll_gen,
+        scrollback_used,
+        mods.alt,
+    );
     self.selection.phase = .dragging;
 
     switch (self.selection.kind) {
@@ -3215,9 +2921,9 @@ fn activateHyperlink(self: *App, uri: []const u8) void {
 }
 
 fn reportMouseButton(self: *App, col: u16, row: u16, button: PlatformEvents.MouseButton, mod_byte: u8, press: bool) void {
-    const held = mouseButtonOf(button);
-    self.mouse_report_col = col;
-    self.mouse_report_row = row;
+    const held = Pointer.mouseButtonOf(button);
+    self.pointer.report_col = col;
+    self.pointer.report_row = row;
     self.driver.sendInput(.{
         .mouse_button = .{
             .col = col,
@@ -3236,12 +2942,12 @@ fn onMouseButton(self: *App, event: PlatformEvents.MouseButtonEvent) void {
     self.showPointer();
     const press = (event.action == .press);
 
-    self.trackMouseButton(event.button, press);
-    const mod_byte = vtModByte(event.mods);
+    self.pointer.trackButton(event.button, press);
+    const mod_byte = Pointer.vtModByte(event.mods);
     const shift_held = event.mods.shift;
     defer self.updatePointerShape(shift_held);
 
-    const col, const row = self.mouseCellPos(self.mouse_x, self.mouse_y);
+    const col, const row = self.mouseCellPos(self.pointer.x, self.pointer.y);
     const driver_modes = self.driver.getModes();
     const mouse_reporting = driver_modes.mouse_reporting;
     const frame = self.driver.getFrame();
@@ -3252,8 +2958,8 @@ fn onMouseButton(self: *App, event: PlatformEvents.MouseButtonEvent) void {
     if (event.button == .left) {
         if (press) {
             if (self.kit) |kit| {
-                const lx = self.mouse_x / self.content_scale;
-                const ly = self.mouse_y / self.content_scale;
+                const lx = self.pointer.x / self.content_scale;
+                const ly = self.pointer.y / self.content_scale;
                 if (!self.wellbeing_state.input_locked and kit.lockScreenTakesInput() and kit.lockScreenHit(lx, ly) == .scrim) {
                     self.dismissWellbeingOverlay();
                     return;
@@ -3279,7 +2985,7 @@ fn onMouseButton(self: *App, event: PlatformEvents.MouseButtonEvent) void {
                 // A dialog button is taken when the pointer is let go
                 // on it.
                 if (kit.holdsPress()) {
-                    switch (kit.release(self.mouse_x / self.content_scale, self.mouse_y / self.content_scale)) {
+                    switch (kit.release(self.pointer.x / self.content_scale, self.pointer.y / self.content_scale)) {
                         .quiet => {},
                         .redraw => self.applyEffects(.of(.redraw)),
                         .dialog => |outcome| self.applyDialogOutcome(outcome),
@@ -3321,10 +3027,10 @@ fn onMouseButton(self: *App, event: PlatformEvents.MouseButtonEvent) void {
     const link_id = if (event.mods.ctrl and is_primary) frame.styleOf(frame.cellAt(row, col)).linkId() else 0;
     const has_link = link_id != 0 and frame.hyperlink(link_id) != null;
     if (press and event.button == .left and has_link) {
-        self.pending_link = .{ .row = row, .col = col, .id = link_id };
-    } else if (!press and self.pending_link != null) {
-        const pending = self.pending_link.?;
-        self.pending_link = null;
+        self.pointer.pending_link = .{ .row = row, .col = col, .id = link_id };
+    } else if (!press and self.pointer.pending_link != null) {
+        const pending = self.pointer.pending_link.?;
+        self.pointer.pending_link = null;
         if (event.button == .left and event.mods.ctrl and
             pending.row == row and pending.col == col and
             frame.styleOf(frame.cellAt(row, col)).linkId() == pending.id)
@@ -3348,8 +3054,8 @@ fn onMouseButton(self: *App, event: PlatformEvents.MouseButtonEvent) void {
 }
 
 fn handleScrollbarRelease(self: *App) bool {
-    if (!self.scrollbar_dragging) return false;
-    self.scrollbar_dragging = false;
+    if (!self.pointer.scrollbar_dragging) return false;
+    self.pointer.scrollbar_dragging = false;
     self.applyEffects(.of(.redraw));
     return true;
 }
@@ -3359,15 +3065,15 @@ fn handleScrollbarClick(self: *App) bool {
     if (frame.is_alternate or frame.scrollback_used == 0) return false;
     const frame_width: f32 = @floatFromInt(self.frame_buffer_size.width);
     const frame_height: f32 = @floatFromInt(self.frame_buffer_size.height);
-    const mouse_x = self.mouse_x;
-    const mouse_y = self.mouse_y;
+    const mouse_x = self.pointer.x;
+    const mouse_y = self.pointer.y;
     if (!self.renderer.scrollbar.containsClickX(frame_width, mouse_x)) return false;
 
     // A click on the thumb drags from that point. A click in the track
     // jumps the thumb's centre to it.
     const thumb = self.scrollbarThumb();
     if (mouse_y >= thumb.top and mouse_y <= thumb.top + thumb.height) {
-        self.scrollbar_drag_offset_y = mouse_y - thumb.top;
+        self.pointer.scrollbar_drag_offset_y = mouse_y - thumb.top;
     } else {
         const new_top = std.math.clamp(mouse_y - thumb.height / 2.0, 0.0, thumb.travel(frame_height));
         const target = self.viewportOffsetAt(thumb.topFracAt(frame_height, new_top));
@@ -3375,23 +3081,23 @@ fn handleScrollbarClick(self: *App) bool {
 
         // Drag from where the cursor sits on the moved thumb: its centre,
         // unless the thumb was clamped at either end of the track.
-        self.scrollbar_drag_offset_y = mouse_y - new_top;
+        self.pointer.scrollbar_drag_offset_y = mouse_y - new_top;
     }
 
-    self.scrollbar_dragging = true;
+    self.pointer.scrollbar_dragging = true;
     self.applyEffects(.of(.redraw));
     return true;
 }
 
 fn handleScrollbarDrag(self: *App) bool {
-    if (!self.scrollbar_dragging) return false;
+    if (!self.pointer.scrollbar_dragging) return false;
 
     const frame = self.driver.getFrame();
     const frame_height: f32 = @floatFromInt(self.frame_buffer_size.height);
     const thumb = self.scrollbarThumb();
     if (thumb.travel(frame_height) <= 0) return true; // consumed, nothing to move
 
-    const top = self.mouse_y - self.scrollbar_drag_offset_y;
+    const top = self.pointer.y - self.pointer.scrollbar_drag_offset_y;
     const target = self.viewportOffsetAt(thumb.topFracAt(frame_height, top));
     if (target == frame.viewport_offset) return true; // nothing moved, so no redraw
 
@@ -3421,7 +3127,7 @@ fn updateScrollbarHover(self: *App) void {
     const new_hover = blk: {
         if (self.hasModalOverlay() or frame.scrollback_used == 0 or frame.is_alternate) break :blk false;
         const fb_w: f32 = @floatFromInt(self.frame_buffer_size.width);
-        break :blk sb.containsHoverX(fb_w, self.mouse_x);
+        break :blk sb.containsHoverX(fb_w, self.pointer.x);
     };
 
     if (new_hover == sb.hover) return;
@@ -3429,32 +3135,11 @@ fn updateScrollbarHover(self: *App) void {
     self.applyEffects(.initMany(&.{ .redraw, .renderer_dirty }));
 }
 
-/// Extracts whole scroll steps in `[-maxInt(u16), maxInt(u16)]` from `accum`,
-/// preserving sub-step fractional remainder on normal input and resetting
-/// `accum` to 0 when non-finite or saturated.
-pub fn drainScrollSteps(accum: *f64) i32 {
-    const limit: i32 = std.math.maxInt(u16);
-    if (!std.math.isFinite(accum.*)) {
-        accum.* = 0;
-        return 0;
-    }
-    const steps = saturate.floatToInt(i32, accum.*, -limit, limit);
-    if (steps == 0) return 0;
-    if (@abs(accum.*) >= @as(f64, @floatFromInt(limit))) {
-        accum.* = 0;
-    } else {
-        accum.* -= @floatFromInt(steps);
-    }
-    return steps;
-}
-
 fn flushScroll(self: *App) void {
-    if (self.scroll_accumulator_y == 0) return;
-
-    const steps = drainScrollSteps(&self.scroll_accumulator_y);
+    const steps = self.pointer.drainScroll();
     if (steps == 0) return; // fractional remainder only, not a full line/step yet
 
-    const col, const row = self.mouseCellPos(self.mouse_x, self.mouse_y);
+    const col, const row = self.mouseCellPos(self.pointer.x, self.pointer.y);
     const button: u8 = if (steps > 0) 64 else 65;
     const abs_steps: u16 = @intCast(@abs(steps));
 
@@ -3485,26 +3170,21 @@ fn onScroll(self: *App, dx: f64, dy: f64) void {
     self.showPointer();
     if (self.hasModalOverlay()) return;
 
-    // Clear sub-line fractional remainder on scroll direction reversal to eliminate hysteresis
-    if ((self.scroll_accumulator_y > 0 and dy < 0) or (self.scroll_accumulator_y < 0 and dy > 0)) {
-        self.scroll_accumulator_y = 0;
-    }
-
     const modes = self.driver.getModes();
     const multiplier: f64 = if (modes.reports_wheel)
         1.0
     else
         @as(f64, @floatFromInt(self.config.scroll.wheel_lines));
 
-    self.scroll_accumulator_y += dy * multiplier;
+    self.pointer.accumulateScroll(dy, multiplier);
     self.flushScroll();
 }
 
 fn sendMouseMotion(self: *App, col: u16, row: u16) void {
-    if (col == self.mouse_report_col and row == self.mouse_report_row) return;
-    self.mouse_report_col = col;
-    self.mouse_report_row = row;
-    const button: ?u8 = if (self.mouse_held.dragged()) |held| @intFromEnum(held) else null;
+    if (col == self.pointer.report_col and row == self.pointer.report_row) return;
+    self.pointer.report_col = col;
+    self.pointer.report_row = row;
+    const button: ?u8 = if (self.pointer.held.dragged()) |held| @intFromEnum(held) else null;
     self.driver.sendInput(.{
         .mouse_motion = .{
             .col = col,
@@ -3528,19 +3208,13 @@ fn onCursorEnter(self: *App, entered: bool) void {
 }
 
 fn onCursorPos(self: *App, x: f64, y: f64) void {
-    const new_x: f32 = @floatCast(x);
-    const new_y: f32 = @floatCast(y);
-    if (new_x != self.mouse_x or new_y != self.mouse_y) {
-        self.showPointer();
-    }
-    self.mouse_x = new_x;
-    self.mouse_y = new_y;
+    self.applyEffects(self.pointer.onMove(x, y));
     const shift_held = self.selection.phase == .dragging or
         self.platform.isKeyDown(self.window, .left_shift) or
         self.platform.isKeyDown(self.window, .right_shift);
     defer self.updatePointerShape(shift_held);
     if (self.kit) |kit| {
-        if (kit.pointerMoved(self.mouse_x / self.content_scale, self.mouse_y / self.content_scale)) self.applyEffects(.of(.redraw));
+        if (kit.pointerMoved(self.pointer.x / self.content_scale, self.pointer.y / self.content_scale)) self.applyEffects(.of(.redraw));
         if (kit.holdsPress()) return;
     }
 
@@ -3551,7 +3225,7 @@ fn onCursorPos(self: *App, x: f64, y: f64) void {
     // Scrollbar drag
     if (self.handleScrollbarDrag()) return;
 
-    const col, const row = self.mouseCellPos(self.mouse_x, self.mouse_y);
+    const col, const row = self.mouseCellPos(self.pointer.x, self.pointer.y);
 
     const driver_modes = self.driver.getModes();
     const mouse_reporting = driver_modes.mouse_reporting;
@@ -3564,7 +3238,7 @@ fn onCursorPos(self: *App, x: f64, y: f64) void {
         return;
     }
 
-    const left_held = self.mouse_held.isHeld(.left);
+    const left_held = self.pointer.held.isHeld(.left);
 
     if (left_held and self.selection.phase == .dragging) {
         const frame = self.driver.getFrame();
@@ -3586,11 +3260,11 @@ fn onCursorPos(self: *App, x: f64, y: f64) void {
                 const left, const right = frame.wordsBoundsAt(&self.word_classifier, row, col, join_option);
 
                 const click_anchor = resolveAnchor(
-                    self.mouse_last_click_pos,
+                    self.pointer.last_click_pos,
                     scroll_gen,
                     scrollback_used,
                 ) orelse return; // click row evicted from scrollback, bail, don't extend a dead selection
-                const click_col = self.mouse_last_click_pos.col;
+                const click_col = self.pointer.last_click_pos.col;
                 const click_row_i = click_anchor + @as(i64, @intCast(frame.viewport_offset));
                 const click_row: usize = if (click_row_i >= 0 and click_row_i < frame.active_rows)
                     @intCast(click_row_i)
@@ -3611,7 +3285,7 @@ fn onCursorPos(self: *App, x: f64, y: f64) void {
             .line => {
                 const last_col = frame.active_cols - 1;
                 const click_anchor = resolveAnchor(
-                    self.mouse_last_click_pos,
+                    self.pointer.last_click_pos,
                     scroll_gen,
                     scrollback_used,
                 ) orelse return; // click row evicted from scrollback, bail, don't extend a dead selection
@@ -3632,7 +3306,7 @@ fn onCursorPos(self: *App, x: f64, y: f64) void {
 fn onFocus(self: *App, focused: bool) void {
     if (self.window_focused != focused) {
         self.window_focused = focused;
-        if (!focused) self.mods_down = .{};
+        if (!focused) self.pointer.clearMods();
         self.syncWindowEffects();
         self.applyEffects(.initMany(&.{ .redraw, .renderer_dirty }));
     }
