@@ -22,6 +22,8 @@ const system = posix.system;
 const log = std.log.scoped(.threaded_driver);
 
 const term = @import("../term/root.zig");
+const Clipboard = @import("../term/Clipboard.zig");
+const ControlFormat = @import("../term/term.zig").ControlFormat;
 const Terminal = term.Terminal;
 const Frame = term.Frame;
 const Option = term.Option;
@@ -83,17 +85,6 @@ pub fn Driver(comptime option: Option) type {
     return struct {
         const Self = @This();
 
-        const clipboard_retained_capacity: usize = 64 * 1024;
-
-        const PendingClipboard = union(enum) {
-            none,
-            write: term.term.Clipboard.Targets,
-            read: struct {
-                targets: term.term.Clipboard.Targets,
-                control_format: term.term.ControlFormat,
-            },
-        };
-
         allocator: Allocator,
         io: std.Io,
         pty_pid: posix.pid_t,
@@ -142,6 +133,17 @@ pub fn Driver(comptime option: Option) type {
         }
 
         pub const Modes = SharedModes;
+
+        const clipboard_retained_capacity: usize = 64 * 1024;
+
+        const PendingClipboard = union(enum) {
+            none,
+            write: Clipboard.Targets,
+            read: struct {
+                targets: Clipboard.Targets,
+                control_format: ControlFormat,
+            },
+        };
 
         /// Creates and starts the ThreadedDriver and its background worker thread.
         /// The driver owns `pty` from here on and closes it in `destroy`.
