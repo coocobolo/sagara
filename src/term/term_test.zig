@@ -845,8 +845,8 @@ test "Terminal: snapshot live view, dirty rows and buffer switch" {
     try testing.expect(t.snapshot(&frame));
     try testing.expectEqual(@as(u32, 1), frame.generation);
     try testing.expectEqual('H', frame.displayRow(0)[0].codepoint);
-    try testing.expectEqual('!', frame.displayRow(0)[9].codepoint);
-    try testing.expectEqual(@as(u16, 10), frame.cursor.col);
+    try testing.expectEqual('!', frame.displayRow(0)[12].codepoint);
+    try testing.expectEqual(@as(u16, 13), frame.cursor.col);
     try testing.expect(!frame.is_alternate);
 
     // Second snapshot without changes returns false.

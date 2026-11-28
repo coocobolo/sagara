@@ -953,7 +953,7 @@ test "ThreadedDriver: XTGETTCAP reports the TERM from Options" {
     const query = "\x1bP+q544E\x1b\\"; // TN
     _ = system.write(sv[1], query, query.len);
 
-    const expected = "\x1bP1+r544E=726578\x1b\\";
+    const expected = "\x1bP1+r544E=736167617261\x1b\\";
     var reply_buf: [64]u8 = undefined;
     var len: usize = 0;
     var retries: usize = test_wait_ms;

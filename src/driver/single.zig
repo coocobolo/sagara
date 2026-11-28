@@ -536,7 +536,7 @@ test "SingleDriver: XTGETTCAP reports the TERM from Options" {
     var reply_buf: [64]u8 = undefined;
     const n = system.read(sv[1], &reply_buf, reply_buf.len);
     try testing.expect(n > 0);
-    try testing.expectEqualStrings("\x1bP1+r544E=726578\x1b\\", reply_buf[0..@intCast(n)]);
+    try testing.expectEqualStrings("\x1bP1+r544E=736167617261\x1b\\", reply_buf[0..@intCast(n)]);
 }
 
 test "SingleDriver: copyTitle returns the title a program set, and RIS empties it" {

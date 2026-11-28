@@ -4420,7 +4420,7 @@ test "dcs: XTGETTCAP answers several names in one reply" {
     t.control_format = .s7c1t;
     t.setTermName(try .init("sagara"));
 
-    try expectTermcap(&t, "436F;524742;544E", "\x1bP1+r436F=323536;524742=38;544E=726578\x1b\\");
+    try expectTermcap(&t, "436F;524742;544E", "\x1bP1+r436F=323536;524742=38;544E=736167617261\x1b\\");
     // A trailing `;` is echoed, as xterm does.
     try expectTermcap(&t, "436F;", "\x1bP1+r436F=323536;\x1b\\");
 }
