@@ -21,6 +21,13 @@ const Style = @import("Style.zig");
 
 const ColorTarget = enum { fg, bg, underline };
 
+/// Direct RGB channels arrive as `u15` but `Color.Rgb` is `u8`. An
+/// out-of-range field is rejected whole (xterm), never wrapped or clamped.
+fn directRgb(r: Parameter.Value, g: Parameter.Value, b: Parameter.Value) ?Color.Rgb {
+    if (r > 255 or g > 255 or b > 255) return null;
+    return .{ .r = @intCast(r), .g = @intCast(g), .b = @intCast(b) };
+}
+
 /// Apply a CSI SGR sequence to the active screen's pen.
 /// `CSI m` (no params) and `CSI 0 m` both reset all attributes.
 /// Colors change in `attr.colors` code by code; the pen is interned once at
@@ -153,6 +160,9 @@ pub fn parse(comptime option: Option, term: *Terminal(option), params: []const P
 ///   kind=2   RGB      38 ; 2 ; r ; g ; b   (consumes 4 extra values)
 ///   kind=5   256-col  38 ; 5 ; n           (consumes 2 extra values)
 ///
+/// A direct RGB field with any channel above 255 is rejected whole: the pen
+/// keeps its previous color and all of the field's values are consumed.
+///
 /// Both the colon form (38:2:r:g:b) and the semicolon form (38;2;r;g;b)
 /// produce the same `values[]` layout, only the separators differ, and
 /// we don't need to distinguish them here.
@@ -187,18 +197,14 @@ fn parseExtColor(
             if (has_color_space) {
                 // 38:2:cs:r:g:b, skip the color space at i+2
                 if (index + 5 >= count) return index + 1;
-                const r: u8 = @truncate(params[index + 3].value);
-                const g: u8 = @truncate(params[index + 4].value);
-                const b: u8 = @truncate(params[index + 5].value);
-                set(attr, target, .{ .rgb = .{ .r = r, .g = g, .b = b } });
+                const rgb = directRgb(params[index + 3].value, params[index + 4].value, params[index + 5].value) orelse return index + 5;
+                set(attr, target, .{ .rgb = rgb });
                 return index + 5;
             } else {
                 // 38:2:r:g:b or 38;2;r;g;b
                 if (index + 4 >= count) return index + 1;
-                const r: u8 = @truncate(params[index + 2].value);
-                const g: u8 = @truncate(params[index + 3].value);
-                const b: u8 = @truncate(params[index + 4].value);
-                set(attr, target, .{ .rgb = .{ .r = r, .g = g, .b = b } });
+                const rgb = directRgb(params[index + 2].value, params[index + 3].value, params[index + 4].value) orelse return index + 4;
+                set(attr, target, .{ .rgb = rgb });
                 return index + 4;
             }
         },

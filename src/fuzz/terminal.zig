@@ -149,6 +149,7 @@ const seeds = [_][]const u8{
     "\x1b%G\x1b%@\xe9\x9b\x1b% G",
     "\x1b[?1000h\x1b[?1006h\x1b[?2004h\x1b[?2026h\x1b[?25l",
     "\x1b[38;5;196m\x1b[48;2;1;2;3m\x1b[58:2::4:5:6m\x1b[4:3mX\x1b[m",
+    "\x1b[38:2:256:0:0m\x1b[38;2;0;256;0m\x1b[48:2::0:0:256mX",
 };
 
 const regressions = [_][]const u8{

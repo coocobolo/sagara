@@ -3757,6 +3757,33 @@ test "sgr: 38:2:255:128:0 = fg rgb(255,128,0) (colon form)" {
     );
 }
 
+test "sgr: out-of-range direct RGB leaves the pen unchanged" {
+    var t = try Term.init(alloc);
+    defer t.deinit(alloc);
+
+    t.feed("\x1b[38;2;1;2;3m");
+    const before = t.active().cursor.attr;
+    try testing.expectEqual(
+        Color{ .rgb = .{ .r = 1, .g = 2, .b = 3 } },
+        Style.decode(before.colors.fg),
+    );
+
+    // xterm rejects the whole field: no wrapping to zero, no partial channel
+    // update, and the next sequence still applies.
+    t.feed("\x1b[38;2;256;0;0m");
+    try testing.expect(before.colors.eql(t.active().cursor.attr.colors));
+    t.feed("\x1b[38:2:0:256:0m");
+    try testing.expect(before.colors.eql(t.active().cursor.attr.colors));
+    t.feed("\x1b[48:2::0:0:256m");
+    try testing.expect(before.colors.eql(t.active().cursor.attr.colors));
+
+    t.feed("\x1b[38;2;4;5;6m");
+    try testing.expectEqual(
+        Color{ .rgb = .{ .r = 4, .g = 5, .b = 6 } },
+        Style.decode(t.active().cursor.attr.colors.fg),
+    );
+}
+
 test "sgr: 48;5;100 = bg indexed 100" {
     var t = try Term.init(alloc);
     defer t.deinit(alloc);
