@@ -2,7 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 
 comptime {
-    // Links Rex's `memset` over compiler_rt's (#78).
+    // Links Sagara's `memset` over compiler_rt's (#78).
     _ = @import("memset");
 }
 const mem = std.mem;

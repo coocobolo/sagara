@@ -33,9 +33,9 @@ const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 
-const rex = @import("rex");
+const sagara = @import("sagara");
 
-const vt = rex.vt.parser;
+const vt = sagara.vt.parser;
 const Parser = vt.Parser;
 const ChecksumDispatcher = vt.ChecksumDispatcher;
 const support = @import("../../support.zig");

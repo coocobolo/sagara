@@ -1,4 +1,4 @@
-//! Comptime memory-layout inspector across all `rex` subsystems.
+//! Comptime memory-layout inspector across all `sagara` subsystems.
 //!
 //! Run `zig build layout` for a size/padding table across modules, pass
 //! substring filters (`zig build layout -- kit.Tree KitPainter.Instance`)
@@ -6,7 +6,7 @@
 //! `--holes` / `--by-size` / `--all`.
 
 const std = @import("std");
-const rex = @import("rex");
+const sagara = @import("sagara");
 
 const FieldKind = enum { field, variant, packed_field };
 
@@ -222,7 +222,7 @@ fn buildCatalog() []const Entry {
     @setEvalBranchQuota(500_000);
     comptime {
         var c: Collector = .{};
-        c.walk("", rex, 0);
+        c.walk("", sagara, 0);
         const out = c.entries[0..c.len].*;
         return &out;
     }
@@ -271,7 +271,7 @@ pub fn main(init: std.process.Init) !void {
         try out.writeAll(
             \\Usage: zig build layout -- [options] [filter...]
             \\
-            \\Inspects @sizeOf, @alignOf, field @offsetOf, and padding holes across rex modules.
+            \\Inspects @sizeOf, @alignOf, field @offsetOf, and padding holes across sagara modules.
             \\When filters are supplied, prints full field layouts for every matching type.
             \\
             \\Options:
@@ -443,7 +443,7 @@ test "containsFold matches substrings case-insensitively" {
     try std.testing.expect(!containsFold("kit.Tree.Box", "Anchor"));
 }
 
-test "catalog walks rex namespaces including builtin, FreeType, kit, and KitOverlay" {
+test "catalog walks sagara namespaces including builtin, FreeType, kit, and KitOverlay" {
     try std.testing.expect(catalog.len > 200);
     var has_tree_node = false;
     var has_builtin = false;

@@ -11,9 +11,9 @@ const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 
-const rex = @import("rex");
-const Cell = rex.terminal.Cell;
-const Screen = rex.terminal.Screen;
+const sagara = @import("sagara");
+const Cell = sagara.terminal.Cell;
+const Screen = sagara.terminal.Screen;
 
 const support = @import("../../support.zig");
 const Options = support.Options;
@@ -25,7 +25,7 @@ const rows = 24;
 const cols = 80;
 
 const AltScreen = Screen(.{ .max_rows = rows, .max_cols = cols, .max_scrollback = 0 });
-const PrimaryScreen = Screen(rex.App.terminal_option);
+const PrimaryScreen = Screen(sagara.App.terminal_option);
 
 const Direction = enum { up, down };
 

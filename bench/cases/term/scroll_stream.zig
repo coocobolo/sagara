@@ -4,14 +4,14 @@
 //!
 //! Complements `scroll.zig`, which times isolated `Screen.scrollUp(1)` calls.
 //! Payloads use `\r\n` (or CSI `SU`) directly so the measured time reflects
-//! Rex's full emulation pipeline across full-screen and DECSTBM scroll regions.
+//! Sagara's full emulation pipeline across full-screen and DECSTBM scroll regions.
 
 const std = @import("std");
 
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 
-const rex = @import("rex");
+const sagara = @import("sagara");
 
 const support = @import("../../support.zig");
 const Options = support.Options;
@@ -19,8 +19,8 @@ const Result = support.Result;
 
 const term = @import("root.zig");
 
-const option = rex.App.terminal_option;
-const Term = rex.terminal.Terminal(option);
+const option = sagara.App.terminal_option;
+const Term = sagara.terminal.Terminal(option);
 
 const rows = 24;
 const cols = 80;

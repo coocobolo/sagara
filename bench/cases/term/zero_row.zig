@@ -9,9 +9,9 @@ const builtin = @import("builtin");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 
-const rex = @import("rex");
-const Cell = rex.terminal.Cell;
-const screen = rex.terminal.screen;
+const sagara = @import("sagara");
+const Cell = sagara.terminal.Cell;
+const screen = sagara.terminal.screen;
 
 const support = @import("../../support.zig");
 const Options = support.Options;
@@ -70,7 +70,7 @@ noinline fn zeroRowStosq(dest: [*]Cell, n: usize) void {
         : .{ .memory = true, .rdi = true, .rcx = true });
 }
 
-const widths = .{ 80, rex.App.terminal_option.max_cols };
+const widths = .{ 80, sagara.App.terminal_option.max_cols };
 
 const Context = struct {
     row: []align(64) Cell,

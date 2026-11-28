@@ -26,8 +26,8 @@ const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 
-const rex = @import("rex");
-const Cell = rex.terminal.Cell;
+const sagara = @import("sagara");
+const Cell = sagara.terminal.Cell;
 
 const support = @import("../../support.zig");
 const Options = support.Options;
@@ -35,8 +35,8 @@ const Result = support.Result;
 
 const term = @import("root.zig");
 
-const option = rex.App.terminal_option;
-const Term = rex.terminal.Terminal(option);
+const option = sagara.App.terminal_option;
+const Term = sagara.terminal.Terminal(option);
 
 const Size = struct { rows: u16, cols: u16 };
 
@@ -53,7 +53,7 @@ const fill_headroom = 64;
 
 const frame_ns: f64 = 1e9 / 60.0;
 const seed: u64 = 0x5eed_cafe;
-const prompt = "user@rex:~/src/rex$ ";
+const prompt = "user@sagara:~/src/sagara$ ";
 
 // Variants
 

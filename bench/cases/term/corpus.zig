@@ -1,5 +1,5 @@
 //! Corpus benchmark: the real PTY captures in bench/cases/vt/testdata/corpus
-//! fed through Terminal, which is what Rex does with that output: UTF-8
+//! fed through Terminal, which is what Sagara does with that output: UTF-8
 //! decoding, parsing and the screen work together. The vt suite can only
 //! take ASCII-only captures, because `vt.Parser` needs decoded input; this
 //! case takes them all.
@@ -20,7 +20,7 @@ const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 
-const rex = @import("rex");
+const sagara = @import("sagara");
 
 const support = @import("../../support.zig");
 const Options = support.Options;
@@ -29,8 +29,8 @@ const Result = support.Result;
 const term = @import("root.zig");
 const vt = @import("../vt/parser.zig");
 
-const option = rex.App.terminal_option;
-const Term = rex.terminal.Terminal(option);
+const option = sagara.App.terminal_option;
+const Term = sagara.terminal.Terminal(option);
 
 /// Size the captures were made at.
 const rows = 40;
@@ -45,7 +45,7 @@ const Context = struct {
     t: *Term,
     bytes: []const u8,
     plan: ?[]const u32,
-    replies: [rex.terminal.Response.capacity]u8 = undefined,
+    replies: [sagara.terminal.Response.capacity]u8 = undefined,
 
     fn pass(ctx: *Context) !void {
         feedPass(ctx.t, ctx.bytes, ctx.plan);
