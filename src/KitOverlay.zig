@@ -539,10 +539,12 @@ pub fn press(self: *KitOverlay, x: f32, y: f32) Press {
     };
 }
 
-/// Whether the left button went down on a kit surface and has not been
-/// let go: its moves and release belong to the kit, wherever the pointer is.
+/// Whether the pointer is held by a kit surface and its release belongs to
+/// the kit, wherever the pointer is. The link menu counts even before a press
+/// because its layer and copy item need the same release path.
 pub fn holdsPress(self: *const KitOverlay) bool {
-    return self.lock_screen.touch == .pressed or
+    return self.link_menu.open or
+        self.lock_screen.touch == .pressed or
         self.dialog.pressed != alert_dialog.no_action or
         self.alert.touch == .pressed or
         self.wellbeing_widget.holdsPress();
