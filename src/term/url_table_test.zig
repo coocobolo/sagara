@@ -46,6 +46,31 @@ test "UrlTable: sweep frees unreferenced URIs and keeps the rest" {
     try testing.expectEqual(dropped, reused);
 }
 
+test "UrlTable: full-table misses request a sweep and sweeping clears them" {
+    var table: UrlTable = .init(testing.allocator);
+    defer table.deinit();
+
+    var buf: [64]u8 = undefined;
+    for (0..UrlTable.capacity) |i| {
+        const uri = try std.fmt.bufPrint(&buf, "https://example.com/{d}", .{i});
+        try testing.expect(table.intern(uri) != null);
+    }
+    // The first full miss sweeps at once, as in Style.Table.
+    try testing.expect(table.sweepDue());
+    try testing.expectEqual(null, table.intern("https://overflow.example"));
+    try testing.expect(table.sweepDue());
+
+    // IDs are 1..capacity, so the last ID is markable (and kept here).
+    var in_use: UrlTable.InUse = .empty;
+    in_use.set(UrlTable.capacity);
+    table.sweep(&in_use);
+    try testing.expect(!table.sweepDue());
+    table.requestSweep();
+    try testing.expect(table.sweepDue());
+    try testing.expect(table.get(UrlTable.capacity) != null);
+    try testing.expect(table.intern("https://new.example") != null);
+}
+
 test "UrlTable: reset clears every URI and keeps the table usable" {
     var table: UrlTable = .init(testing.allocator);
     defer table.deinit();

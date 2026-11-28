@@ -4763,6 +4763,45 @@ test "osc 8: an id parameter shortens the reachable URI by its length" {
     try testing.expectEqualStrings(uri, frame.hyperlink(link_id).?);
 }
 
+test "osc 8: links survive more distinct URIs than the URL table capacity" {
+    var t = try Term.init(alloc);
+    defer t.deinit(alloc);
+
+    t.feed("\x1b]8;;https://kept.example\x07K");
+    const kept = t.active().cursor.attr.colors.linkId();
+    try testing.expect(kept != 0);
+    // A link held only by the saved cursor must survive the sweep too.
+    t.feed("\x1b]8;;https://saved.example\x07\x1b7");
+
+    var buf: [64]u8 = undefined;
+    for (0..UrlTable.capacity * 2) |i| {
+        const uri = try std.fmt.bufPrint(&buf, "https://example.com/{d}", .{i});
+        t.feed("\x1b]8;;");
+        t.feed(uri);
+        t.feed("\x07");
+    }
+
+    // The cell written before the churn still resolves its own URI.
+    const s = t.active();
+    try testing.expectEqualStrings("https://kept.example", s.urls.get(kept).?);
+
+    // Clearing scrollback re-arms the sweep; the next URI still interns.
+    t.feed("\x1b[3J");
+    t.feed("\x1b]8;;https://final.example\x07");
+    try testing.expectEqualStrings("https://final.example", t.hyperlink().?);
+
+    // The saved cursor still resolves its URI after the sweeps.
+    t.feed("\x1b8");
+    try testing.expectEqualStrings("https://saved.example", t.hyperlink().?);
+
+    // Every live link style resolves to a live URL (ADR 0012).
+    var it = s.styles.live.iterator(.{});
+    while (it.next()) |id| {
+        const link = s.styles.get(@intCast(id)).linkId();
+        if (link != 0) try testing.expect(s.urls.get(link) != null);
+    }
+}
+
 test "osc 8: oversized URI is dropped whole and RIS clears the link" {
     var t = try Term.init(alloc);
     defer t.deinit(alloc);

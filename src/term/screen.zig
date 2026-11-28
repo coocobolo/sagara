@@ -717,10 +717,16 @@ pub fn Screen(comptime option: Option) type {
             return self.styles.nearest(style);
         }
 
-        /// The ID of an OSC 8 URI in this screen's table, or null when the
-        /// table is full. Sets the pen link and re-interns it into cells.
+        /// The ID of an OSC 8 URI in this screen's table. When the table is
+        /// full, sweeps unused styles and URIs in the same mark pass once it
+        /// is due, then retries; a link is dropped only if every slot is
+        /// still live (ADR 0012). Sets the pen link.
         pub fn setHyperlink(self: *Self, uri: []const u8) void {
-            const id = self.urls.intern(uri) orelse return;
+            const id = self.urls.intern(uri) orelse blk: {
+                if (!self.urls.sweepDue()) return;
+                self.sweepStyles();
+                break :blk self.urls.intern(uri) orelse return;
+            };
             self.cursor.attr.colors = self.cursor.attr.colors.withLink(id);
             self.internPen();
         }
@@ -771,6 +777,12 @@ pub fn Screen(comptime option: Option) type {
             };
             in_use.set(self.cursor.attr.id);
             in_use.set(self.cursor.attr.blank_id);
+            // Both cached styles can carry link bits: `withLink` packs them
+            // into the background key as well, so a blank style may hold one.
+            for ([_]Style.Id{ self.cursor.attr.id, self.cursor.attr.blank_id }) |id| {
+                const link = self.styles.get(id).linkId();
+                if (link != 0) urls_in_use.set(link);
+            }
             const pen_link = self.cursor.attr.colors.linkId();
             if (pen_link != 0) urls_in_use.set(pen_link);
             const saved_link = self.saved_cursor.colors.linkId();
@@ -1891,8 +1903,11 @@ pub fn Screen(comptime option: Option) type {
             }
 
             if (mode != .scrollback) self.cursor.wrap_pending = false;
-            // Content was dropped, so a full style table may free a lot.
-            if (mode == .all or mode == .scrollback) self.styles.requestSweep();
+            // Content was dropped, so a full style or URL table may free a lot.
+            if (mode == .all or mode == .scrollback) {
+                self.styles.requestSweep();
+                self.urls.requestSweep();
+            }
             self.bump();
         }
 

@@ -12,13 +12,19 @@ pub const capacity = 1024;
 /// Longer URIs are dropped whole, never truncated.
 pub const max_len = 1024;
 pub const Id = u16;
-pub const InUse = std.StaticBitSet(capacity);
+/// URL IDs are 1..capacity, so the bit set needs room for `capacity` itself.
+pub const InUse = std.StaticBitSet(capacity + 1);
+/// Full-table misses between sweeps, mirroring `Style.Table.sweep_gap`.
+pub const sweep_gap = capacity / 8;
 
 gpa: Allocator,
 /// Owned URI copies by ID minus one. A null slot is free.
 entries: [capacity]?[]u8 = @splat(null),
 /// Bumped when the contents change, so frame snapshots only recopy on change.
 generation: u32 = 0,
+/// Full-table misses since the last sweep; starts at `sweep_gap` so the
+/// first full table sweeps at once, as `Style.Table` does.
+misses: u32 = sweep_gap,
 
 comptime {
     std.debug.assert(capacity <= std.math.maxInt(Id));
@@ -35,6 +41,19 @@ pub fn deinit(self: *UrlTable) void {
         entry.* = null;
     }
     self.generation +%= 1;
+    self.misses = sweep_gap;
+}
+
+/// Makes the next full-table miss sweep at once instead of waiting for
+/// `sweep_gap` misses. The owner calls it after dropping content.
+pub fn requestSweep(self: *UrlTable) void {
+    self.misses = @max(self.misses, sweep_gap);
+}
+
+/// Whether a full table should be swept now: true once `sweep_gap` misses
+/// have accumulated since the last sweep.
+pub fn sweepDue(self: *const UrlTable) bool {
+    return self.misses >= sweep_gap;
 }
 
 /// Frees every URI. Used by RIS and screen resets.
@@ -58,6 +77,7 @@ pub fn intern(self: *UrlTable, url: []const u8) ?Id {
             return @intCast(i + 1);
         }
     }
+    self.misses +%= 1;
     return null;
 }
 
@@ -79,4 +99,5 @@ pub fn sweep(self: *UrlTable, in_use: *const InUse) void {
             }
         }
     }
+    self.misses = 0;
 }
