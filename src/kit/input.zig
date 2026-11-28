@@ -11,7 +11,7 @@ const Allocator = std.mem.Allocator;
 
 const Theme = @import("Theme.zig");
 const focus = @import("focus.zig");
-const text_mod = @import("text.zig");
+const kit_text = @import("text.zig");
 const Tree = @import("Tree.zig");
 const Id = Tree.Id;
 
@@ -212,7 +212,7 @@ pub const State = struct {
 
     /// Returns the nearest UTF-8 codepoint boundary to `local_x` (logical
     /// pixels from the start of the text), using `measurer` with `.sm` style.
-    pub fn offsetAtX(self: *const State, measurer: text_mod.Measurer, local_x: f32) usize {
+    pub fn offsetAtX(self: *const State, measurer: kit_text.Measurer, local_x: f32) usize {
         const bytes = self.buf.items;
         if (bytes.len == 0 or local_x <= 0) return 0;
         const full_w = measurer.width(bytes, .sm, .proportional);

@@ -22,13 +22,13 @@ const Theme = @import("kit/Theme.zig");
 const memory = @import("kit/memory.zig");
 const frame_ms = @import("kit/motion.zig").frame_ms;
 const text = @import("kit/text.zig");
-const alert_mod = @import("kit/alert.zig");
+const kit_alert = @import("kit/alert.zig");
 const alert_dialog = @import("kit/alert_dialog.zig");
-const lock_mod = @import("kit/lock_screen.zig");
+const kit_lock = @import("kit/lock_screen.zig");
 const toast = @import("kit/toast.zig");
 const tooltip = @import("kit/tooltip.zig");
 const Tree = @import("kit/Tree.zig");
-const widget_mod = @import("kit/wellbeing_widget.zig");
+const kit_widget = @import("kit/wellbeing_widget.zig");
 const Config = @import("config/Config.zig");
 const Ui = Config.Ui;
 const overlay_config = @import("config/overlay.zig");
@@ -39,14 +39,14 @@ const log = std.log.scoped(.kit_overlay);
 /// Nodes and lines of wrapped text one frame can hold: enough for the worst
 /// combination of simultaneously visible surfaces (alert banner + toast stack +
 /// wellbeing widget, or modal dialog / lock screen).
-const node_capacity = @max(@max(alert_mod.node_max + toast.node_max + widget_mod.node_max + tooltip.nodes(1), alert_dialog.node_max), lock_mod.node_max);
+const node_capacity = @max(@max(kit_alert.node_max + toast.node_max + kit_widget.node_max + tooltip.nodes(1), alert_dialog.node_max), kit_lock.node_max);
 
 /// Fixed maxima for the configurable URI tooltip layout. Config values are
 /// clamped to these so the layout stays inside the buffers below.
 const link_hint_max_lines = 16;
 const link_hint_max_line_bytes = 256;
 const link_hint_buffer_len = link_hint_max_lines * link_hint_max_line_bytes + text.ellipsis_bytes.len;
-const line_capacity = @max(@max(alert_mod.line_max + toast.line_max + widget_mod.line_max + link_hint_max_lines, alert_dialog.line_max), lock_mod.line_max);
+const line_capacity = @max(@max(kit_alert.line_max + toast.line_max + kit_widget.line_max + link_hint_max_lines, alert_dialog.line_max), kit_lock.line_max);
 
 font: KitFont,
 painter: KitPainter,
@@ -57,10 +57,10 @@ lines: [line_capacity]text.Line = undefined,
 /// The last built frame, for hit-testing. Empty after `skipFrame`.
 tree: Tree,
 toasts: toast.State = .empty,
-alert: alert_mod.State = .empty,
+alert: kit_alert.State = .empty,
 dialog: alert_dialog.State = .empty,
-lock_screen: lock_mod.State = .empty,
-wellbeing_widget: widget_mod.State = .empty,
+lock_screen: kit_lock.State = .empty,
+wellbeing_widget: kit_widget.State = .empty,
 /// Where each toast was last drawn.
 table: memory.Table = .empty,
 /// The URI text as wrapped for the tooltip. Lives here because the tree
@@ -132,10 +132,10 @@ pub const LinkHint = struct {
 
 pub const Options = struct {
     ui: Ui = .{},
-    banner: alert_mod.Option = .{},
+    banner: kit_alert.Option = .{},
     toast: toast.Option = .{},
     dialog: alert_dialog.Option = .{},
-    wellbeing_widget: widget_mod.Option = .{},
+    wellbeing_widget: kit_widget.Option = .{},
 
     /// Maps `[ui]` and window overlay config sections into `KitOverlay.Options`.
     pub fn fromConfig(ui: Ui, win: Config.Window) Options {
@@ -213,17 +213,17 @@ pub fn configure(self: *KitOverlay, options: Options) void {
     self.alert.option = options.banner;
     self.toasts.option = options.toast;
     self.dialog.option = options.dialog;
-    _ = widget_mod.configure(&self.wellbeing_widget, options.wellbeing_widget);
+    _ = kit_widget.configure(&self.wellbeing_widget, options.wellbeing_widget);
 }
 
 /// Shows or updates the persistent alert banner. Returns whether a redraw is due.
-pub fn showAlert(self: *KitOverlay, request: alert_mod.Request) bool {
-    return alert_mod.update(&self.alert, .{ .show = request });
+pub fn showAlert(self: *KitOverlay, request: kit_alert.Request) bool {
+    return kit_alert.update(&self.alert, .{ .show = request });
 }
 
 /// Dismisses the persistent alert banner. Returns whether a redraw is due.
 pub fn dismissAlert(self: *KitOverlay) bool {
-    return alert_mod.update(&self.alert, .dismiss);
+    return kit_alert.update(&self.alert, .dismiss);
 }
 
 pub fn alertShown(self: *const KitOverlay) bool {
@@ -231,21 +231,21 @@ pub fn alertShown(self: *const KitOverlay) bool {
 }
 
 /// Shows or updates the wellbeing lock screen. Returns whether a redraw is due.
-pub fn syncLockScreen(self: *KitOverlay, request: lock_mod.Request) bool {
-    const outcome = lock_mod.update(&self.lock_screen, .{ .sync = request });
+pub fn syncLockScreen(self: *KitOverlay, request: kit_lock.Request) bool {
+    const outcome = kit_lock.update(&self.lock_screen, .{ .sync = request });
     if (outcome != .redraw) return false;
     _ = toast.update(&self.toasts, .{ .pointer = .away });
-    _ = alert_mod.update(&self.alert, .{ .pointer = .away });
-    _ = widget_mod.update(&self.wellbeing_widget, .leave);
+    _ = kit_alert.update(&self.alert, .{ .pointer = .away });
+    _ = kit_widget.update(&self.wellbeing_widget, .leave);
     return true;
 }
 
 pub fn closeLockScreen(self: *KitOverlay) bool {
-    return lock_mod.update(&self.lock_screen, .close) == .redraw;
+    return kit_lock.update(&self.lock_screen, .close) == .redraw;
 }
 
-pub fn lockScreenInput(self: *KitOverlay, event: lock_mod.Event) lock_mod.Outcome {
-    return lock_mod.update(&self.lock_screen, event);
+pub fn lockScreenInput(self: *KitOverlay, event: kit_lock.Event) kit_lock.Outcome {
+    return kit_lock.update(&self.lock_screen, event);
 }
 
 pub fn lockScreenShown(self: *const KitOverlay) bool {
@@ -257,7 +257,7 @@ pub fn lockScreenTakesInput(self: *const KitOverlay) bool {
 }
 
 /// Returns which part of the lock/reminder overlay lies at logical `(x, y)`.
-pub fn lockScreenHit(self: *const KitOverlay, x: f32, y: f32) lock_mod.Hit {
+pub fn lockScreenHit(self: *const KitOverlay, x: f32, y: f32) kit_lock.Hit {
     return self.lock_screen.hit(self.tree.hitTest(x, y));
 }
 
@@ -298,19 +298,19 @@ pub fn openDialog(self: *KitOverlay, request: alert_dialog.Request) bool {
     if (alert_dialog.update(&self.dialog, .{ .open = request }) != .redraw) return false;
     // The scrim is between the pointer and the stack/banner now.
     _ = toast.update(&self.toasts, .{ .pointer = .away });
-    _ = alert_mod.update(&self.alert, .{ .pointer = .away });
-    _ = widget_mod.update(&self.wellbeing_widget, .leave);
+    _ = kit_alert.update(&self.alert, .{ .pointer = .away });
+    _ = kit_widget.update(&self.wellbeing_widget, .leave);
     return true;
 }
 
-/// Toggles the floating wellbeing focus widget. Returns whether a redraw is due.
+/// Toggles the floating wellbeing focus kit_widget. Returns whether a redraw is due.
 pub fn toggleWellbeingWidget(self: *KitOverlay) bool {
-    return widget_mod.update(&self.wellbeing_widget, .toggle_visible) != .quiet;
+    return kit_widget.update(&self.wellbeing_widget, .toggle_visible) != .quiet;
 }
 
-/// Hides the floating wellbeing focus widget. Returns whether a redraw is due.
+/// Hides the floating wellbeing focus kit_widget. Returns whether a redraw is due.
 pub fn hideWellbeingWidget(self: *KitOverlay) bool {
-    return widget_mod.update(&self.wellbeing_widget, .hide) != .quiet;
+    return kit_widget.update(&self.wellbeing_widget, .hide) != .quiet;
 }
 
 pub fn wellbeingWidgetShown(self: *const KitOverlay) bool {
@@ -318,8 +318,8 @@ pub fn wellbeingWidgetShown(self: *const KitOverlay) bool {
 }
 
 /// Updates the floating wellbeing widget's timer snapshot. Returns whether a redraw is due.
-pub fn syncWellbeingWidget(self: *KitOverlay, snapshot: widget_mod.Snapshot) bool {
-    return widget_mod.update(&self.wellbeing_widget, .{ .sync = snapshot }) != .quiet;
+pub fn syncWellbeingWidget(self: *KitOverlay, snapshot: kit_widget.Snapshot) bool {
+    return kit_widget.update(&self.wellbeing_widget, .{ .sync = snapshot }) != .quiet;
 }
 
 /// Applies `event` to the open alert dialog and returns what it did: on
@@ -349,9 +349,9 @@ pub fn tick(self: *KitOverlay, dt_ms: u64) bool {
         };
     }
     const toasts_changed = if (!scrim_up) toast.update(&self.toasts, .{ .tick = dt }) else false;
-    const alert_changed = alert_mod.update(&self.alert, .{ .tick = dt });
+    const alert_changed = kit_alert.update(&self.alert, .{ .tick = dt });
     const dialog_changed = if (self.dialog.phase != .closed) alert_dialog.update(&self.dialog, .{ .tick = dt }) != .quiet else false;
-    const lock_changed = if (self.lock_screen.isShown()) lock_mod.update(&self.lock_screen, .{ .tick = dt }) != .quiet else false;
+    const lock_changed = if (self.lock_screen.isShown()) kit_lock.update(&self.lock_screen, .{ .tick = dt }) != .quiet else false;
     return dialog_changed or lock_changed or (!scrim_up and (toasts_changed or alert_changed or self.motion == .moving));
 }
 
@@ -379,8 +379,8 @@ pub fn wakeMs(self: *const KitOverlay) ?u32 {
 pub fn pointerMoved(self: *KitOverlay, x: f32, y: f32) bool {
     const id = self.tree.hitTest(x, y);
     if (self.lock_screen.isShown()) {
-        const over: lock_mod.Pointer = if (self.lock_screen.hit(id) == .unlock) .unlock else .away;
-        return lock_mod.update(&self.lock_screen, .{ .pointer = over }) == .redraw;
+        const over: kit_lock.Pointer = if (self.lock_screen.hit(id) == .unlock) .unlock else .away;
+        return kit_lock.update(&self.lock_screen, .{ .pointer = over }) == .redraw;
     }
     if (self.dialog.phase != .closed) {
         const over: u8 = switch (alert_dialog.hit(id) orelse return false) {
@@ -390,19 +390,19 @@ pub fn pointerMoved(self: *KitOverlay, x: f32, y: f32) bool {
         return alert_dialog.update(&self.dialog, .{ .pointer = over }) == .redraw;
     }
     if (self.wellbeing_widget.holdsPress()) {
-        return widget_mod.update(&self.wellbeing_widget, .{ .pointer = .{
+        return kit_widget.update(&self.wellbeing_widget, .{ .pointer = .{
             .over = self.wellbeing_widget.hit(id),
             .x = x,
             .y = y,
         } }) != .quiet;
     }
-    const widget_changed = widget_mod.update(&self.wellbeing_widget, .{ .pointer = .{
+    const widget_changed = kit_widget.update(&self.wellbeing_widget, .{ .pointer = .{
         .over = self.wellbeing_widget.hit(id),
         .x = x,
         .y = y,
     } }) != .quiet;
-    const alert_over: alert_mod.Pointer = if (self.alert.hit(id) == .close) .close else .away;
-    const alert_changed = alert_mod.update(&self.alert, .{ .pointer = alert_over });
+    const alert_over: kit_alert.Pointer = if (self.alert.hit(id) == .close) .close else .away;
+    const alert_changed = kit_alert.update(&self.alert, .{ .pointer = alert_over });
     const over = self.toasts.hit(id) != .none;
     const toast_changed = toast.update(&self.toasts, .{ .pointer = if (over) .over else .away });
     return widget_changed or alert_changed or toast_changed;
@@ -411,10 +411,10 @@ pub fn pointerMoved(self: *KitOverlay, x: f32, y: f32) bool {
 /// The pointer left the window. Returns whether a redraw is due.
 pub fn pointerLeft(self: *KitOverlay) bool {
     const toast_changed = toast.update(&self.toasts, .{ .pointer = .away });
-    const widget_changed = widget_mod.update(&self.wellbeing_widget, .leave) != .quiet;
-    const alert_changed = alert_mod.update(&self.alert, .{ .pointer = .away });
+    const widget_changed = kit_widget.update(&self.wellbeing_widget, .leave) != .quiet;
+    const alert_changed = kit_alert.update(&self.alert, .{ .pointer = .away });
     const dialog_changed = alert_dialog.update(&self.dialog, .{ .pointer = alert_dialog.no_action }) == .redraw;
-    const lock_changed = lock_mod.update(&self.lock_screen, .{ .pointer = .away }) == .redraw;
+    const lock_changed = kit_lock.update(&self.lock_screen, .{ .pointer = .away }) == .redraw;
     return toast_changed or widget_changed or alert_changed or dialog_changed or lock_changed;
 }
 
@@ -443,7 +443,7 @@ pub const Release = union(enum) {
     redraw,
     dialog: alert_dialog.Outcome,
     lock_unlocked,
-    wellbeing_widget: widget_mod.Action,
+    wellbeing_widget: kit_widget.Action,
 };
 
 /// The left button went down at `x`, `y` in logical pixels. Buttons only look
@@ -452,8 +452,8 @@ pub fn press(self: *KitOverlay, x: f32, y: f32) Press {
     const id = self.tree.hitTest(x, y);
     if (self.lock_screen.isShown()) {
         return switch (self.lock_screen.hit(id)) {
-            .unlock => if (lock_mod.update(&self.lock_screen, .press) == .redraw) .changed else .taken,
-            .scrim, .card, .none => if (lock_mod.update(&self.lock_screen, .blur) == .redraw) .changed else .taken,
+            .unlock => if (kit_lock.update(&self.lock_screen, .press) == .redraw) .changed else .taken,
+            .scrim, .card, .none => if (kit_lock.update(&self.lock_screen, .blur) == .redraw) .changed else .taken,
         };
     }
     if (self.dialog.phase != .closed) {
@@ -464,7 +464,7 @@ pub fn press(self: *KitOverlay, x: f32, y: f32) Press {
         };
     }
     switch (self.alert.hit(id)) {
-        .close => return if (alert_mod.update(&self.alert, .press)) .changed else .taken,
+        .close => return if (kit_alert.update(&self.alert, .press)) .changed else .taken,
         .card => return .taken,
         .none => {},
     }
@@ -475,7 +475,7 @@ pub fn press(self: *KitOverlay, x: f32, y: f32) Press {
     }
     const widget_hit = self.wellbeing_widget.hit(id);
     if (widget_hit == .none) return .outside;
-    return switch (widget_mod.update(&self.wellbeing_widget, .{ .press = .{ .hit = widget_hit, .x = x, .y = y } })) {
+    return switch (kit_widget.update(&self.wellbeing_widget, .{ .press = .{ .hit = widget_hit, .x = x, .y = y } })) {
         .quiet => .taken,
         .redraw, .action => .changed,
     };
@@ -494,8 +494,8 @@ pub fn holdsPress(self: *const KitOverlay) bool {
 pub fn release(self: *KitOverlay, x: f32, y: f32) Release {
     if (self.lock_screen.touch == .pressed) {
         const id = self.tree.hitTest(x, y);
-        const over: lock_mod.Pointer = if (self.lock_screen.hit(id) == .unlock) .unlock else .away;
-        return switch (lock_mod.update(&self.lock_screen, .{ .release = over })) {
+        const over: kit_lock.Pointer = if (self.lock_screen.hit(id) == .unlock) .unlock else .away;
+        return switch (kit_lock.update(&self.lock_screen, .{ .release = over })) {
             .quiet => .quiet,
             .redraw => .redraw,
             .unlocked => .lock_unlocked,
@@ -503,15 +503,15 @@ pub fn release(self: *KitOverlay, x: f32, y: f32) Release {
     }
     if (self.alert.touch == .pressed) {
         const id = self.tree.hitTest(x, y);
-        const over: alert_mod.Pointer = if (self.alert.hit(id) == .close) .close else .away;
-        return if (alert_mod.update(&self.alert, .{ .release = over })) .redraw else .quiet;
+        const over: kit_alert.Pointer = if (self.alert.hit(id) == .close) .close else .away;
+        return if (kit_alert.update(&self.alert, .{ .release = over })) .redraw else .quiet;
     }
     if (self.dialog.pressed != alert_dialog.no_action) {
         return .{ .dialog = alert_dialog.update(&self.dialog, .release) };
     }
     if (self.wellbeing_widget.holdsPress()) {
         const over = self.wellbeing_widget.hit(self.tree.hitTest(x, y));
-        return switch (widget_mod.update(&self.wellbeing_widget, .{ .release = over })) {
+        return switch (kit_widget.update(&self.wellbeing_widget, .{ .release = over })) {
             .quiet => .quiet,
             .redraw => .redraw,
             .action => |act| .{ .wellbeing_widget = act },
@@ -578,7 +578,7 @@ pub fn buildFrame(self: *KitOverlay, atlas: *Atlas, width: f32, height: f32, bac
 
 fn build(self: *KitOverlay, atlas: *Atlas, width: f32, height: f32, theme: *const Theme, dt_ms: u32, link_hint: ?LinkHint) !void {
     if (self.lock_screen.isShown()) {
-        try lock_mod.viewIn(&self.lock_screen, &self.tree, theme, width);
+        try kit_lock.viewIn(&self.lock_screen, &self.tree, theme, width);
         try self.tree.layout(self.font.measurer(), width, height);
         self.motion = .settled;
         try self.painter.paint(&self.tree, &self.font, atlas);
@@ -592,15 +592,15 @@ fn build(self: *KitOverlay, atlas: *Atlas, width: f32, height: f32, theme: *cons
         try self.painter.paint(&self.tree, &self.font, atlas);
         return;
     }
-    const widget_root = try widget_mod.view(&self.wellbeing_widget, &self.tree, theme, width, height);
-    const banner = try alert_mod.view(&self.alert, &self.tree, theme);
+    const widget_root = try kit_widget.view(&self.wellbeing_widget, &self.tree, theme, width, height);
+    const banner = try kit_alert.view(&self.alert, &self.tree, theme);
     const stack = try toast.view(&self.toasts, &self.tree, theme);
-    const widget_tip = try widget_mod.viewTooltip(&self.wellbeing_widget, &self.tree, theme, width, height, self.tooltip_metrics);
+    const widget_tip = try kit_widget.viewTooltip(&self.wellbeing_widget, &self.tree, theme, width, height, self.tooltip_metrics);
     if (link_hint) |hint| _ = try self.viewLinkHint(theme, width, hint);
     try self.tree.layout(self.font.measurer(), width, height);
-    widget_mod.place(&self.wellbeing_widget, &self.tree, widget_root, width, height);
-    widget_mod.placeTooltip(&self.tree, widget_root, widget_tip, width, height);
-    alert_mod.place(&self.alert, &self.tree, banner);
+    kit_widget.place(&self.wellbeing_widget, &self.tree, widget_root, width, height);
+    kit_widget.placeTooltip(&self.tree, widget_root, widget_tip, width, height);
+    kit_alert.place(&self.alert, &self.tree, banner);
     self.motion = try toast.place(&self.toasts, &self.tree, stack, &self.table, dt_ms);
     try self.painter.paint(&self.tree, &self.font, atlas);
 }
