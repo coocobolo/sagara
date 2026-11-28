@@ -189,6 +189,48 @@ test "ThreadedDriver: non-visual BEL and OSC 2 title events invoke wakeup_fn" {
     try testing.expectEqualStrings("audit-title", driver.copyTitle(&title_buf));
 }
 
+test "ThreadedDriver: copyLink reads URLs above the frame cap" {
+    var sv: [2]posix.fd_t = undefined;
+    try pipe.openSocketPair(&sv, .{ .NONBLOCK = true });
+    defer _ = system.close(sv[1]);
+
+    nonvisual_wake_count.store(0, .release);
+    const mock_pty: Pty = .{
+        .master = sv[0],
+        .pid = -1,
+        .stdout_read_fd = -1,
+        .error_read_fd = -1,
+    };
+    const options: root.Options = .{
+        .theme = Theme.default,
+        .sync_output_timeout_ms = 150,
+        .wakeup_fn = onNonVisualWake,
+    };
+    const driver = try threaded.Driver(test_option).create(
+        testing.allocator,
+        testing.io,
+        mock_pty,
+        options,
+        latency_trace.none,
+    );
+    defer driver.destroy();
+
+    var seq: [2048]u8 = undefined;
+    var len: usize = 0;
+    for (0..17) |i| {
+        const piece = std.fmt.bufPrint(seq[len..], "\x1b]8;;https://example.com/{d}\x1b\\x\x1b]8;;\x1b\\", .{i}) catch return error.NoSpaceLeft;
+        len += piece.len;
+    }
+    _ = system.write(sv[1], seq[0..len].ptr, len);
+    try testing.expect(waitForWake(&nonvisual_wake_count, 1));
+    _ = try driver.pollAndDrain();
+
+    var buf: [256]u8 = undefined;
+    const n = driver.copyLink(17, &buf);
+    try testing.expectEqualStrings("https://example.com/16", buf[0..n]);
+    try testing.expectEqual(@as(usize, 0), driver.copyLink(18, &buf));
+}
+
 test "ThreadedDriver: Mode 2026 hold does not report had_data until publish" {
     var sv: [2]posix.fd_t = undefined;
     try pipe.openSocketPair(&sv, .{ .NONBLOCK = true });

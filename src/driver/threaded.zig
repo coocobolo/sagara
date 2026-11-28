@@ -811,6 +811,18 @@ pub fn Driver(comptime option: Option) type {
             const term_ptr = self.terminal orelse return 0;
             return root.extractSelectionText(term_ptr.active(), selection, buf);
         }
+
+        /// Copies the URI stored under `id` into `buf`, returning its length.
+        /// Returns 0 for an unknown ID or when the URI does not fit whole.
+        pub fn copyLink(self: *Self, id: u16, buf: []u8) usize {
+            self.terminal_mutex.lockUncancelable(self.io);
+            defer self.terminal_mutex.unlock(self.io);
+            const term_ptr = self.terminal orelse return 0;
+            const uri = term_ptr.active().urls.get(id) orelse return 0;
+            if (uri.len > buf.len) return 0;
+            @memcpy(buf[0..uri.len], uri);
+            return uri.len;
+        }
     };
 }
 

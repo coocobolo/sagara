@@ -245,6 +245,15 @@ pub fn Driver(comptime option: Option) type {
                 .threaded => |d| d.copySelectionText(selection, buf),
             };
         }
+
+        /// Copies the OSC 8 URI stored under `id`, including IDs above the
+        /// frame's URL cap. Returns 0 when absent or too long for `buf`.
+        pub fn copyLink(self: *Self, id: u16, buf: []u8) usize {
+            return switch (self.*) {
+                .single => |d| d.copyLink(id, buf),
+                .threaded => |d| d.copyLink(id, buf),
+            };
+        }
     };
 }
 
