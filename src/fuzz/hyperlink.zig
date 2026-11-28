@@ -1,12 +1,9 @@
 //! Hyperlink fuzz target: OSC 8 URIs, the scheme allowlist, and URL/style
-//! liveness across terminators, resets and resizes.
-//!
-//! Invariants:
-//!   - no panic, safety check or leak;
-//!   - `invariants.expectTerminal` after every step;
-//!   - every live style with a link ID resolves to a live URL;
-//!   - `hyperlink.openCommand` is null exactly when disabled, unknown or
-//!     not allowed, and non-empty otherwise.
+//! liveness across terminators, resets and resizes. The checks cover no panic,
+//! safety check or leak, `invariants.expectTerminal` after every step, every
+//! live style with a link ID resolving to a live URL, and `hyperlink.openCommand`
+//! being null exactly when disabled, unknown or not allowed, and non-empty
+//! otherwise.
 
 const std = @import("std");
 const testing = std.testing;
