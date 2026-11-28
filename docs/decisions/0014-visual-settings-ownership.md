@@ -1,6 +1,6 @@
 # 0014: Own visual settings in one place
 
-- Status: accepted
+- Status: superseded by 0017
 - Date: 2026-11-20
 - Deciders: Kbgjtn (maintainer)
 - Tickets: #139
