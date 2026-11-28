@@ -397,10 +397,27 @@ test "KitOverlay: the dialog covers the toast stack" {
     try testing.expectEqual(KitOverlay.Press.taken, kit.press(500, 550));
 }
 
+test "KitOverlay: link menu shows a target and copies on action" {
+    var fixture: Fixture = try .init(1);
+    defer fixture.deinit();
+    const kit = fixture.kit;
+
+    kit.openLinkMenu("https://example.com/a?b=1", 400, 300);
+    try testing.expect(kit.linkMenuOpen());
+    try testing.expect(fixture.frame());
+
+    const item = kit.tree.find(Id.of("link_menu_copy")) orelse return error.MenuItemMissing;
+    const x = item.rect.x + item.rect.w / 2;
+    const y = item.rect.y + item.rect.h / 2;
+    try testing.expectEqual(KitOverlay.Press.taken, kit.press(x, y));
+    try testing.expectEqual(KitOverlay.Release{ .link_menu = .copy }, kit.release(x, y));
+    try testing.expect(!kit.linkMenuOpen());
+}
+
 test "KitOverlay: its size" {
     // Nearly all of it is two tables: the font's kerning pairs, and
     // the painter's 2048 instances of 64 bytes with its glyph position cache.
-    try testing.expectEqual(383144, @sizeOf(KitOverlay));
+    try testing.expectEqual(384200, @sizeOf(KitOverlay));
     try testing.expectEqual(161048, @sizeOf(@FieldType(KitOverlay, "painter")));
     try testing.expectEqual(190424, @sizeOf(@FieldType(KitOverlay, "font")));
     try testing.expectEqual(9672, @sizeOf(@FieldType(KitOverlay, "nodes")));

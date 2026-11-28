@@ -33,20 +33,26 @@ const Config = @import("config/Config.zig");
 const Ui = Config.Ui;
 const overlay_config = @import("config/overlay.zig");
 const hyperlink = @import("config/hyperlink.zig");
+const UrlTable = @import("term/UrlTable.zig");
+const popup = @import("kit/popup.zig");
 
 const log = std.log.scoped(.kit_overlay);
 
 /// Nodes and lines of wrapped text one frame can hold: enough for the worst
 /// combination of simultaneously visible surfaces (alert banner + toast stack +
 /// wellbeing widget, or modal dialog / lock screen).
-const node_capacity = @max(@max(kit_alert.node_max + toast.node_max + kit_widget.node_max + tooltip.nodes(1), alert_dialog.node_max), kit_lock.node_max);
+const base_node_capacity = @max(@max(kit_alert.node_max + toast.node_max + kit_widget.node_max + tooltip.nodes(1), alert_dialog.node_max), kit_lock.node_max);
+/// Transparent layer, card, preview text, and one popup item row.
+const link_menu_node_max = 5;
+const node_capacity = @max(base_node_capacity, link_menu_node_max);
 
 /// Fixed maxima for the configurable URI tooltip layout. Config values are
 /// clamped to these so the layout stays inside the buffers below.
 const link_hint_max_lines = 16;
 const link_hint_max_line_bytes = 256;
 const link_hint_buffer_len = link_hint_max_lines * link_hint_max_line_bytes + text.ellipsis_bytes.len;
-const line_capacity = @max(@max(kit_alert.line_max + toast.line_max + kit_widget.line_max + link_hint_max_lines, alert_dialog.line_max), kit_lock.line_max);
+const base_line_capacity = @max(@max(kit_alert.line_max + toast.line_max + kit_widget.line_max + link_hint_max_lines, alert_dialog.line_max), kit_lock.line_max);
+const line_capacity = base_line_capacity + 1;
 
 font: KitFont,
 painter: KitPainter,
@@ -66,6 +72,8 @@ table: memory.Table = .empty,
 /// The URI text as wrapped for the tooltip. Lives here because the tree
 /// borrows it until the next build.
 link_hint_text: [link_hint_buffer_len]u8 = undefined,
+/// Open only while the link context menu is showing.
+link_menu: LinkMenu = .{},
 /// Milliseconds ticked since the last built frame while a toast was
 /// gliding: how far the glide advances in the next one. Time that passes
 /// at rest does not count, or a glide that starts after a long rest would
@@ -99,6 +107,7 @@ pub fn create(gpa: Allocator, files: KitFont.Files, scale: f32) CreateError!*Kit
     self.wellbeing_widget = .empty;
     self.table = .empty;
     self.link_hint_text = undefined;
+    self.link_menu = .{};
     self.elapsed_ms = 0;
     self.motion = .settled;
     self.color_scheme = .auto;
@@ -128,6 +137,29 @@ pub const LinkHint = struct {
     /// Logical pixels, relative to the window.
     x: f32,
     y: f32,
+};
+
+/// The open link context menu. The URI is bounded by `UrlTable.max_len`; the
+/// tree borrows it until the next build.
+pub const LinkMenu = struct {
+    open: bool = false,
+    x: f32 = 0,
+    y: f32 = 0,
+    uri: [UrlTable.max_len]u8 = undefined,
+    len: usize = 0,
+
+    pub fn show(self: *LinkMenu, uri: []const u8, x: f32, y: f32) void {
+        const n = @min(uri.len, self.uri.len);
+        @memcpy(self.uri[0..n], uri[0..n]);
+        self.len = n;
+        self.x = x;
+        self.y = y;
+        self.open = true;
+    }
+
+    pub fn close(self: *LinkMenu) void {
+        self.open = false;
+    }
 };
 
 pub const Options = struct {
@@ -438,18 +470,38 @@ pub const Press = union(enum) {
     scrim,
 };
 
+pub const LinkMenuAction = enum { copy };
+
 pub const Release = union(enum) {
     quiet,
     redraw,
     dialog: alert_dialog.Outcome,
     lock_unlocked,
     wellbeing_widget: kit_widget.Action,
+    link_menu: LinkMenuAction,
 };
+
+/// Whether the link context menu is open. The caller suppresses hover and
+/// terminal link activation while it is.
+pub fn linkMenuOpen(self: *const KitOverlay) bool {
+    return self.link_menu.open;
+}
+
+/// Opens the link context menu at `(x, y)` in logical pixels.
+pub fn openLinkMenu(self: *KitOverlay, uri: []const u8, x: f32, y: f32) void {
+    self.link_menu.show(uri, x, y);
+}
 
 /// The left button went down at `x`, `y` in logical pixels. Buttons only look
 /// pressed from here on; `release` is what takes them.
 pub fn press(self: *KitOverlay, x: f32, y: f32) Press {
     const id = self.tree.hitTest(x, y);
+    if (self.link_menu.open) {
+        if (id == link_menu_copy_id) return .taken;
+        if (id != link_menu_layer_id) return .taken;
+        self.link_menu.close();
+        return .changed;
+    }
     if (self.lock_screen.isShown()) {
         return switch (self.lock_screen.hit(id)) {
             .unlock => if (kit_lock.update(&self.lock_screen, .press) == .redraw) .changed else .taken,
@@ -492,6 +544,13 @@ pub fn holdsPress(self: *const KitOverlay) bool {
 
 /// The left button was let go after a press the kit holds at `(x, y)`.
 pub fn release(self: *KitOverlay, x: f32, y: f32) Release {
+    if (self.link_menu.open) {
+        if (self.tree.hitTest(x, y) == link_menu_copy_id) {
+            self.link_menu.close();
+            return .{ .link_menu = .copy };
+        }
+        return .quiet;
+    }
     if (self.lock_screen.touch == .pressed) {
         const id = self.tree.hitTest(x, y);
         const over: kit_lock.Pointer = if (self.lock_screen.hit(id) == .unlock) .unlock else .away;
@@ -596,7 +655,9 @@ fn build(self: *KitOverlay, atlas: *Atlas, width: f32, height: f32, theme: *cons
     const banner = try kit_alert.view(&self.alert, &self.tree, theme);
     const stack = try toast.view(&self.toasts, &self.tree, theme);
     const widget_tip = try kit_widget.viewTooltip(&self.wellbeing_widget, &self.tree, theme, width, height, self.tooltip_metrics);
-    if (link_hint) |hint| _ = try self.viewLinkHint(theme, width, hint);
+    if (self.link_menu.open) {
+        try self.viewLinkMenu(theme);
+    } else if (link_hint) |hint| _ = try self.viewLinkHint(theme, width, hint);
     try self.tree.layout(self.font.measurer(), width, height);
     kit_widget.place(&self.wellbeing_widget, &self.tree, widget_root, width, height);
     kit_widget.placeTooltip(&self.tree, widget_root, widget_tip, width, height);
@@ -668,6 +729,32 @@ fn viewLinkHint(self: *KitOverlay, theme: *const Theme, width: f32, hint: LinkHi
         .width = .{ .fit_at_most = max_width },
     });
     tooltip.close(&self.tree, card);
+}
+
+const link_menu_layer_id = Tree.Id.of("link_menu_layer");
+const link_menu_card_id = Tree.Id.of("link_menu_card");
+const link_menu_copy_id = Tree.Id.of("link_menu_copy");
+
+/// The link context menu: a transparent layer, a card at the pointer, a
+/// read-only target preview, and the copy action. The layer and card take
+/// pointer hits while the menu is open.
+fn viewLinkMenu(self: *KitOverlay, theme: *const Theme) !void {
+    const menu = &self.link_menu;
+    _ = try self.tree.leaf(.{ .id = link_menu_layer_id, .width = .fill, .height = .fill });
+    const card = try self.tree.open(.{
+        .id = link_menu_card_id,
+        .padding = .all(popup.padding),
+        .fill = theme.popover,
+        .border = theme.border,
+        .border_width = Theme.border_width,
+        .radius = Theme.radius_md,
+    });
+    try self.tree.anchorAt(card, menu.x, menu.y);
+    const uri = menu.uri[0..menu.len];
+    const preview = self.linkHintText(uri, .head_tail, .{});
+    _ = try self.tree.text(preview, .{ .color = theme.foreground, .style = .xs });
+    _ = try popup.item(&self.tree, theme, .{ .id = link_menu_copy_id, .label = "Copy link address" });
+    self.tree.close(card);
 }
 
 /// A frame in which the kit's UI is hidden: nothing is drawn and nothing
