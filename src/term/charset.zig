@@ -182,9 +182,9 @@ const Designation = struct {
 };
 
 /// xterm `scs_table`, in its order, which decides between rows that
-/// share a final. Rex has no DEC Alt Chars or Alt Graphics (`1`, `2`,
+/// share a final. Sagara has no DEC Alt Chars or Alt Graphics (`1`, `2`,
 /// VT100 only), so those designate ASCII. xterm reads `<` from level 3 as
-/// DEC UPSS; Rex has none, so its DEC Supplemental row has no upper
+/// DEC UPSS; Sagara has none, so its DEC Supplemental row has no upper
 /// level. xterm's British Latin-1 row (`ESC - A` with DECNRCM) is the UK
 /// set, which xterm maps the same way.
 const designations = [_]Designation{

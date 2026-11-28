@@ -44,7 +44,7 @@ test "Posix: spawn, with stdout capture" {
 }
 
 test "Posix: a program that can't be executed is a spawn failure" {
-    const argv = [_:null]?[*:0]const u8{ "/nonexistent/rex-test-program", null };
+    const argv = [_:null]?[*:0]const u8{ "/nonexistent/sagara-test-program", null };
     var pair: pty.Posix = try pty.Posix.spawn(.{ .argv = &argv });
     defer pair.close(testing.io);
     try testing.expectError(error.SpawnFailed, pair.waitForSpawn());
@@ -54,7 +54,7 @@ test "Posix: a program that can't be executed is a spawn failure" {
 }
 
 test "Posix: a working directory that doesn't exist is a spawn failure" {
-    var pair: pty.Posix = try pty.Posix.spawn(.{ .cwd = "/nonexistent/rex-test-dir" });
+    var pair: pty.Posix = try pty.Posix.spawn(.{ .cwd = "/nonexistent/sagara-test-dir" });
     defer pair.close(testing.io);
     try testing.expectError(error.SpawnFailed, pair.waitForSpawn());
     try testing.expectEqual(pty.SpawnFailure{ .stage = .chdir, .errno = .NOENT }, pair.failure.?);
@@ -208,7 +208,7 @@ test "Posix: a failed spawn runs none of this process's exit handlers in the chi
         exit_probe.registered = true;
     }
 
-    const argv = [_:null]?[*:0]const u8{ "/nonexistent/rex-test-program", null };
+    const argv = [_:null]?[*:0]const u8{ "/nonexistent/sagara-test-program", null };
     var pair: pty.Posix = try pty.Posix.spawn(.{ .argv = &argv });
     defer pair.close(testing.io);
     // Returns once the child has exited.

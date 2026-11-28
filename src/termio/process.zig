@@ -88,7 +88,7 @@ pub fn spawnDetached(io: std.Io, argv: []const []const u8, cwd: std.process.Chil
         .stdout = .ignore,
         .stderr = .ignore,
         // Its own process group, so a hangup or Ctrl+C aimed at this
-        // rex's group does not reach the child.
+        // sagara's group does not reach the child.
         .pgid = 0,
     });
 }
@@ -97,7 +97,7 @@ pub fn spawnDetached(io: std.Io, argv: []const []const u8, cwd: std.process.Chil
 pub fn reapDetached(child: std.process.Child, label: []const u8) void {
     const child_pid = child.id orelse return;
     reapInBackground(child_pid) catch |err| {
-        log.warn("{s}: no reaper thread ({}); pid {d} stays a zombie until rex exits", .{ label, err, child_pid });
+        log.warn("{s}: no reaper thread ({}); pid {d} stays a zombie until sagara exits", .{ label, err, child_pid });
     };
 }
 
@@ -105,7 +105,7 @@ pub fn reapDetached(child: std.process.Child, label: []const u8) void {
 /// If this process exits first, init adopts and reaps the child instead.
 ///
 /// The thread keeps the default stack size. glibc puts static TLS on
-/// each thread's stack, and rex's TLS (about 256 KiB, mostly std's
+/// each thread's stack, and sagara's TLS (about 256 KiB, mostly std's
 /// signal stack) does not fit a small stack: pthread_create then fails
 /// with EINVAL, which std.Thread.spawn treats as unreachable and panics.
 pub fn reapInBackground(pid: posix.pid_t) std.Thread.SpawnError!void {

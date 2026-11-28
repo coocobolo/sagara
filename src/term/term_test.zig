@@ -841,7 +841,7 @@ test "Terminal: snapshot live view, dirty rows and buffer switch" {
     defer frame.deinit(alloc);
 
     // Initial snapshot should copy full active viewport.
-    t.feed("Hello Rex!");
+    t.feed("Hello Sagara!");
     try testing.expect(t.snapshot(&frame));
     try testing.expectEqual(@as(u32, 1), frame.generation);
     try testing.expectEqual('H', frame.displayRow(0)[0].codepoint);

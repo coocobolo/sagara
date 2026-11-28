@@ -66,7 +66,7 @@ pub const TabClear = enum(u2) {
 
 /// Sets `n` cells at `dest` to `Cell{}`, the blank with default colors.
 /// `Cell{}` is all zero bits (see the assert below), so this is a byte
-/// fill, which lowers to a `memset` call: in Rex's executables that is
+/// fill, which lowers to a `memset` call: in Sagara's executables that is
 /// `src/memset.zig` (#78), about 16 ns for a 220-cell row on a Ryzen 3
 /// 3300X, against 67 ns for a fill with a `Cell` value the compiler can't
 /// see is zero.

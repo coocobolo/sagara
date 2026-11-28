@@ -525,7 +525,7 @@ test "SingleDriver: XTGETTCAP reports the TERM from Options" {
     const mock_pty: Pty = .{ .master = sv[0], .pid = -1, .stdout_read_fd = -1, .error_read_fd = -1 };
 
     var options = test_options;
-    options.term_name = try .init("rex");
+    options.term_name = try .init("sagara");
     var driver = try Driver(test_option).init(testing.allocator, testing.io, mock_pty, options);
     defer driver.deinit();
 

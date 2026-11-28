@@ -1,8 +1,8 @@
 //! Pipes and socket pairs with `O_CLOEXEC` and `O_NONBLOCK` set as asked,
-//! on every Unix Rex builds for. macOS lacks pipe2(2) and SOCK_NONBLOCK /
+//! on every Unix Sagara builds for. macOS lacks pipe2(2) and SOCK_NONBLOCK /
 //! SOCK_CLOEXEC on socketpair(2), so there both flags are applied via fcntl(2)
 //! after creation; until then a fork in another thread could inherit the ends,
-//! which is why Rex creates its fds before it starts threads.
+//! which is why Sagara creates its fds before it starts threads.
 
 const std = @import("std");
 const builtin = @import("builtin");

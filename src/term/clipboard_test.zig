@@ -60,7 +60,7 @@ test "Clipboard: targets c, s and empty mean the clipboard, p primary, the rest 
         try testing.expect(made);
         try testing.expectEqual(case[1], request.write);
     }
-    // Only secondary or cut buffers: nothing Rex writes to.
+    // Only secondary or cut buffers: nothing Sagara writes to.
     const made, const request, _ = try run(&cb, "q7;aGk=");
     try testing.expect(!made);
     try testing.expectEqual(Clipboard.Request.none, request);

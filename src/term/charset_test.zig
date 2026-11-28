@@ -35,7 +35,7 @@ test "Set: designations follow xterm's levels and DECNRCM" {
     try std.testing.expectEqual(Set.uk, d94("(", 'A', 1, false));
     try std.testing.expectEqual(Set.uk, d94("(", 'A', 5, false));
     try std.testing.expectEqual(Set.ascii, d94("(", 'B', 3, false));
-    // Alt Chars has no Rex set: ASCII.
+    // Alt Chars has no Sagara set: ASCII.
     try std.testing.expectEqual(Set.ascii, d94("(", '1', 1, false));
     // An NRC set needs DECNRCM; refused, it is ASCII.
     try std.testing.expectEqual(Set.german, d94("(", 'K', 2, true));

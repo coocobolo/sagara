@@ -20,9 +20,9 @@ test "process.spawnShell: a missing program or directory fails to spawn, the def
     const envp: [*:null]const ?[*:0]const u8 = &.{null};
 
     var failure: ?pty_mod.SpawnFailure = null;
-    try testing.expectError(error.SpawnFailed, process.spawnShell(gpa, io, .{ .program = "/nonexistent/rex-test-shell" }, "/bin/sh", envp, &failure));
+    try testing.expectError(error.SpawnFailed, process.spawnShell(gpa, io, .{ .program = "/nonexistent/sagara-test-shell" }, "/bin/sh", envp, &failure));
     try testing.expectEqual(.execve, failure.?.stage);
-    try testing.expectError(error.SpawnFailed, process.spawnShell(gpa, io, .{ .working_directory = "/nonexistent/rex-test-dir" }, "/bin/sh", envp, &failure));
+    try testing.expectError(error.SpawnFailed, process.spawnShell(gpa, io, .{ .working_directory = "/nonexistent/sagara-test-dir" }, "/bin/sh", envp, &failure));
     try testing.expectEqual(.chdir, failure.?.stage);
 
     var pty = try process.spawnShell(gpa, io, .{ .arguments = &.{ "-c", "exit 0" } }, "/bin/sh", envp, &failure);

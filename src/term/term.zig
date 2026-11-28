@@ -83,7 +83,7 @@ pub const Reply = union(enum) {
     dec_cursor_position: CellPosition,
     /// XTVERSION (CSI > q): DCS > | name version ST.
     xtversion,
-    /// DECRQSS reply to a request Rex answers: DCS 1 $ r Pt ST, where Pt
+    /// DECRQSS reply to a request Sagara answers: DCS 1 $ r Pt ST, where Pt
     /// is the control that sets the requested state (xterm's `1` for
     /// valid; the VT420 manual uses the opposite digits).
     status_string: []const u8,
@@ -287,7 +287,7 @@ pub const Option = struct {
     /// Width of East Asian Ambiguous code points, for every path that
     /// places text on the grid. `.wide` suits CJK locales.
     ambiguous_width: wc.AmbiguousWidth = .narrow,
-    name: []const u8 = "rex",
+    name: []const u8 = "sagara",
     version: []const u8 = "0.1.0",
     /// Most decoded bytes one OSC 52 write can hold; a larger write is
     /// dropped whole (ADR 0006). Allocated once in `Terminal.init`.
@@ -556,7 +556,7 @@ const Termcap = union(enum) {
 };
 
 /// Key capabilities by their terminfo and termcap names, from xterm's
-/// table (`xtermcap.c`), for the keys Rex has. Left out, so reported as
+/// table (`xtermcap.c`), for the keys Sagara has. Left out, so reported as
 /// unknown: F13 and up, Help, Find, Select, Clear and Undo, which `Key`
 /// lacks, and `kent` and the keypad names (`kp1`, `kpADD`, ...), which
 /// xterm 390 reports as unknown too.
@@ -653,7 +653,7 @@ const termcap_names: std.StaticStringMap(Termcap) = .initComptime(termcap_entrie
 /// xterm consumes (`xstrings.c` x_decode_hex), echoed as received, and the
 /// capability it names. `cap` is null when the digits are odd in number,
 /// the run ends on something other than `;` or the end of the request,
-/// or the name is not one Rex answers.
+/// or the name is not one Sagara answers.
 const TermcapName = struct {
     hex: []const u8,
     cap: ?Termcap,
@@ -1239,7 +1239,7 @@ pub fn Terminal(comptime option: Option) type {
         /// state over to it. In xterm only the cells and the DECSC slot
         /// belong to a buffer (`charproc.c` SwitchBufs, `cursor.c`
         /// CursorSave); modes, the cursor with its pen, shape and
-        /// charsets, the margins and the tab stops stay. Rex keeps them in
+        /// charsets, the margins and the tab stops stay. Sagara keeps them in
         /// each `Screen`, so the inactive screen's copies are stale until
         /// the next switch (#69; moving them to `Terminal` is #77).
         fn switchScreen(self: *Self, to_alt: bool) void {
@@ -1274,7 +1274,7 @@ pub fn Terminal(comptime option: Option) type {
 
         /// The state of ANSI mode `mode`, as DECRPM reports it. IRM and
         /// LNM are real state; the rest follow xterm (`misc.c`
-        /// do_ansi_rqm), with KAM and SRM fixed because Rex never locks
+        /// do_ansi_rqm), with KAM and SRM fixed because Sagara never locks
         /// the keyboard or echoes locally.
         pub fn ansiModeReport(self: *Self, mode: u16) DecModeReport {
             return switch (mode) {
@@ -1735,7 +1735,7 @@ pub fn Terminal(comptime option: Option) type {
         /// (`misc.c` do_dcs): `DCS 1 + r name=value;... ST`, names echoed
         /// as received and values hex-encoded. The leading digit is 0 when
         /// the first name is unknown; the first unknown name is echoed
-        /// without a value and ends the list. Rex answers `Co`/`colors`,
+        /// without a value and ends the list. Sagara answers `Co`/`colors`,
         /// `RGB`, `TN`/`name` and the key capabilities in `key_caps` and
         /// `modified_key_caps`. A key's value is what the key encoder
         /// sends for it in the current modes, which is how xterm answers
@@ -1774,7 +1774,7 @@ pub fn Terminal(comptime option: Option) type {
             try w.writeAll(seqIntroducer(.st, self.control_format));
         }
 
-        /// The value of `cap`, or null when Rex has none. A key's value
+        /// The value of `cap`, or null when Sagara has none. A key's value
         /// is written to `key_buf`.
         fn termcapValue(self: *const Self, cap: ?Termcap, key_buf: *[key_encoder.max_len]u8) ?[]const u8 {
             return switch (cap orelse return null) {

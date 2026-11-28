@@ -4374,7 +4374,7 @@ test "dcs: DECRQSS answers in 8-bit controls under s8c1t" {
     try expectStatusString(&t, "\"p", "\x901$r62;0\"p\x9c");
 }
 
-test "dcs: DECRQSS rejects requests Rex has no state for" {
+test "dcs: DECRQSS rejects requests Sagara has no state for" {
     var t = try Term.init(alloc);
     defer t.deinit(alloc);
     t.control_format = .s7c1t;
@@ -4418,7 +4418,7 @@ test "dcs: XTGETTCAP answers several names in one reply" {
     var t = try Term.init(alloc);
     defer t.deinit(alloc);
     t.control_format = .s7c1t;
-    t.setTermName(try .init("rex"));
+    t.setTermName(try .init("sagara"));
 
     try expectTermcap(&t, "436F;524742;544E", "\x1bP1+r436F=323536;524742=38;544E=726578\x1b\\");
     // A trailing `;` is echoed, as xterm does.
@@ -4431,7 +4431,7 @@ test "dcs: XTGETTCAP stops at the first unknown or malformed name" {
     t.control_format = .s7c1t;
 
     try expectTermcap(&t, "6B637575", "\x1bP0+r6B637575\x1b\\"); // "kcuu" is not a name, "kcuu1" is
-    try expectTermcap(&t, "6B663133", "\x1bP0+r6B663133\x1b\\"); // kf13: Rex has no F13 key
+    try expectTermcap(&t, "6B663133", "\x1bP0+r6B663133\x1b\\"); // kf13: Sagara has no F13 key
     // Keypad names are unknown, as in xterm 390.
     try expectTermcap(&t, "6B7031", "\x1bP0+r6B7031\x1b\\"); // kp1
     try expectTermcap(&t, "6B656E74", "\x1bP0+r6B656E74\x1b\\"); // kent

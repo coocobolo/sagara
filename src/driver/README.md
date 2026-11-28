@@ -6,7 +6,7 @@ It exposes a polymorphic `Driver(option)` union that dispatches between synchron
 
 ## Event Systems: Emulation vs Host Domain
 
-Rex maintains a strict separation between terminal emulation events and host platform events.
+Sagara maintains a strict separation between terminal emulation events and host platform events.
 
 | Property | Emulation Domain (`term.Events`) | Host Presentation Domain (`driver.Events`) |
 | --- | --- | --- |

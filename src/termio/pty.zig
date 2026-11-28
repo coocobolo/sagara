@@ -30,7 +30,7 @@ extern "c" fn openpty(
 /// unspecified on 64-bit macOS, where `TIOCSWINSZ` has bit 31 set.
 extern "c" fn ioctl(fd: posix.fd_t, request: c_ulong, ...) c_int;
 
-/// The terminal ioctls Rex sends. std 0.16.0 lacks them for macOS, so
+/// The terminal ioctls Sagara sends. std 0.16.0 lacks them for macOS, so
 /// they are built there as xnu's `_IO` and `_IOW` build them
 /// (bsd/sys/ttycom.h, bsd/sys/ioccom.h).
 const tio = switch (native_os) {
@@ -222,7 +222,7 @@ pub const Posix = struct {
         // Neither end may reach any program this process starts. The child
         // gets the slave through dup2, which clears the flag on 0, 1 and 2.
         // openpty can't set it atomically, so another thread forking in
-        // between would inherit them; Rex spawns before starting threads.
+        // between would inherit them; Sagara spawns before starting threads.
         try setCloseOnExec(master);
         try setCloseOnExec(slave);
 
@@ -627,7 +627,7 @@ pub const SpawnOption = struct {
 
     // shell_integration: ?
 
-    /// What Rex's drivers spawn with: like `.{}`, but the master fd is
+    /// What Sagara's drivers spawn with: like `.{}`, but the master fd is
     /// non-blocking, because the drivers poll it. No argv makes App start
     /// the user's shell (`$SHELL`, then passwd); a null cwd inherits the
     /// parent's.

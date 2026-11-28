@@ -212,7 +212,7 @@ fn parseExtColor(
 
 /// Writes the SGR parameters that recreate `attr` from a reset pen, for
 /// the DECRQSS reply: `0`, then the attributes and colors in the order and
-/// syntax of xterm's `xtermFormatSGR` (`misc.c`), then what only Rex has
+/// syntax of xterm's `xtermFormatSGR` (`misc.c`), then what only Sagara has
 /// (curly, dotted and dashed underlines as 4:3 to 4:5, rapid blink 6,
 /// overline 53, underline color 58). No final `m`.
 pub fn format(w: *std.Io.Writer, attr: Attr) std.Io.Writer.Error!void {
