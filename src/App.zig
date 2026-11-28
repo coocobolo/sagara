@@ -68,6 +68,7 @@ const FileWatch = @import("tool/FileWatch.zig");
 const max_copy_size: usize = std.math.maxInt(u16) - 1;
 
 const Config = sagara.config.Config;
+const HyperlinkOption = @import("config/hyperlink.zig").Hyperlink;
 const Loaded = sagara.config.Loaded;
 const diagnostics = sagara.config.diagnostics;
 
@@ -2551,18 +2552,32 @@ fn handleSelectionRelease(self: *App) void {
 /// Opens an OSC 8 link with the configured command. The URI comes from pty
 /// bytes, so its scheme is checked against the allowlist and it is passed as
 /// a single argv element, never through a shell (ADR 0012).
-fn activateHyperlink(self: *App, uri: []const u8) void {
-    const option = self.config.hyperlink;
-    if (!option.enabled) return;
-    const colon = std.mem.indexOfScalar(u8, uri, ':') orelse return;
+/// Resolves the command that would open `uri`, or null when the link must be
+/// ignored. Scheme names compare case-insensitively; the rest of the URI keeps
+/// its case because file paths are case-sensitive.
+pub fn hyperlinkOpenCommand(uri: []const u8, option: HyperlinkOption) ?[]const u8 {
+    if (!option.enabled) return null;
+    const colon = std.mem.findScalar(u8, uri, ':') orelse return null;
     const Scheme = sagara.config.hyperlink.Scheme;
-    const scheme = std.meta.stringToEnum(Scheme, uri[0..colon]) orelse return;
-    if (!option.schemes.contains(scheme)) return;
+    const name = uri[0..colon];
+    var scheme: ?Scheme = null;
+    inline for (@typeInfo(Scheme).@"enum".fields) |field| {
+        if (std.ascii.eqlIgnoreCase(name, field.name)) {
+            scheme = @enumFromInt(field.value);
+            break;
+        }
+    }
+    const selected = scheme orelse return null;
+    if (!option.schemes.contains(selected)) return null;
 
-    const command: []const u8 = if (option.open_command.len == 0)
+    return if (option.open_command.len == 0)
         (if (builtin.os.tag == .macos) "open" else "xdg-open")
     else
         option.open_command;
+}
+
+fn activateHyperlink(self: *App, uri: []const u8) void {
+    const command = hyperlinkOpenCommand(uri, self.config.hyperlink) orelse return;
     const child = process.spawnDetached(self.io, &.{ command, uri }, .inherit) catch |err| {
         log.err("hyperlink: cannot open {s}: {}", .{ command, err });
         return;

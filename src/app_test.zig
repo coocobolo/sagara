@@ -3,6 +3,7 @@
 //! config reload arena isolation).
 
 const std = @import("std");
+const builtin = @import("builtin");
 const posix = std.posix;
 const system = posix.system;
 
@@ -11,6 +12,7 @@ const App = @import("App.zig");
 const KitOverlay = @import("KitOverlay.zig");
 const Modal = @import("Modal.zig");
 const Config = @import("config/Config.zig");
+const Hyperlink = @import("config/hyperlink.zig").Hyperlink;
 const Loaded = @import("config/Loaded.zig");
 const overlay_config = @import("config/overlay.zig");
 const latency_trace = sagara.driver.latency_trace;
@@ -424,4 +426,28 @@ test "focus gating: unfocused window skips toasts and defers banners until focus
     try testing.expect(modal.pending_banner != null);
     try testing.expect(!modal.deferOrClearBanner(testing.allocator, false, false, .warn, "Config warning", "deprecated"));
     try testing.expect(modal.pending_banner == null);
+}
+
+test "App: hyperlink scheme allowlist is case-insensitive and gates opening" {
+    const testing = std.testing;
+    const default_command = if (builtin.os.tag == .macos) "open" else "xdg-open";
+
+    const base: Hyperlink = .{};
+    try testing.expectEqualStrings(default_command, App.hyperlinkOpenCommand("https://example.com", base).?);
+    try testing.expect(App.hyperlinkOpenCommand("file:///tmp/a", base) == null);
+    try testing.expect(App.hyperlinkOpenCommand("ftp://example.com", base) == null);
+    try testing.expect(App.hyperlinkOpenCommand("example.com", base) == null);
+
+    var with_file = base;
+    with_file.schemes.insert(.file);
+    try testing.expectEqualStrings(default_command, App.hyperlinkOpenCommand("FILE:///tmp/a", with_file).?);
+    try testing.expectEqualStrings(default_command, App.hyperlinkOpenCommand("HTTP://example.com", with_file).?);
+
+    var disabled = with_file;
+    disabled.enabled = false;
+    try testing.expect(App.hyperlinkOpenCommand("http://example.com", disabled) == null);
+
+    var custom = with_file;
+    custom.open_command = "my-opener";
+    try testing.expectEqualStrings("my-opener", App.hyperlinkOpenCommand("http://example.com", custom).?);
 }
