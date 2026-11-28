@@ -6,7 +6,8 @@
 //! upsample passes, and composited under modal cards with zero GPU or memory allocation
 //! overhead when modals are inactive.
 
-const Blur = @This();
+/// The cached framebuffers and passes for modal backdrop blur.
+pub const Blur = @This();
 
 const std = @import("std");
 const gl = @import("gl.zig");

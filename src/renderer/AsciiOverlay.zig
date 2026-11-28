@@ -4,7 +4,8 @@
 //! atlas in at most three draw calls with zero per-frame allocations once
 //! glyphs are cached.
 
-const AsciiOverlay = @This();
+/// The instanced fullscreen ASCII overlay renderer.
+pub const AsciiOverlay = @This();
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;

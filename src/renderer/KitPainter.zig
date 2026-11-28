@@ -13,7 +13,8 @@
 //! more distinct non-ASCII glyphs than the cache holds, gets an error and
 //! the caller decides; nothing is dropped silently.
 
-const KitPainter = @This();
+/// Paints a laid-out kit tree into the shared glyph atlas.
+pub const KitPainter = @This();
 
 const std = @import("std");
 

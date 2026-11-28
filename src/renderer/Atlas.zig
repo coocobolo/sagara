@@ -146,7 +146,8 @@ pub fn initAsciiLut() AsciiLut {
     return [1][span_count][ascii_count]Metric{[1][ascii_count]Metric{[1]Metric{.empty} ** ascii_count} ** span_count} ** face_count;
 }
 
-const Atlas = @This();
+/// The glyph atlas: owns the two textures and their packing state.
+pub const Atlas = @This();
 
 /// Texture width in pixels, from Option.width after clamping.
 width: u16,

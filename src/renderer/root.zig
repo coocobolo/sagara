@@ -1,22 +1,22 @@
 const std = @import("std");
 
-pub const Atlas = @import("Atlas.zig");
+pub const Atlas = @import("Atlas.zig").Atlas;
 
-pub const Frame = @import("Frame.zig");
+pub const frame = @import("Frame.zig");
 
 pub const Renderer = @import("renderer.zig").Renderer;
-pub const Cell = @import("Cell.zig");
+pub const Cell = @import("Cell.zig").Cell;
 pub const Option = @import("renderer.zig").Option;
-pub const Scrollbar = @import("Scrollbar.zig");
-pub const Cursor = @import("Cursor.zig");
-pub const Background = @import("Background.zig");
-pub const Blur = @import("Blur.zig");
-pub const Decoration = @import("Decoration.zig");
-pub const Selection = @import("Selection.zig");
+pub const Scrollbar = @import("Scrollbar.zig").Scrollbar;
+pub const Cursor = @import("Cursor.zig").Cursor;
+pub const Background = @import("Background.zig").Background;
+pub const Blur = @import("Blur.zig").Blur;
+pub const Decoration = @import("Decoration.zig").Decoration;
+pub const Selection = @import("Selection.zig").Selection;
 pub const Dimension = @import("../dimension.zig").Dimension;
 pub const DirtyFlags = @import("dirty.zig").DirtyFlags;
-pub const KitPainter = @import("KitPainter.zig");
-pub const AsciiOverlay = @import("AsciiOverlay.zig");
+pub const KitPainter = @import("KitPainter.zig").KitPainter;
+pub const AsciiOverlay = @import("AsciiOverlay.zig").AsciiOverlay;
 pub const view_options = @import("view_options.zig");
 
 test {

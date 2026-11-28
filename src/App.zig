@@ -31,9 +31,9 @@ const Cursor = render.Cursor;
 const Scrollbar = render.Scrollbar;
 const SelectionState = render.Selection.State;
 const Renderer = render.Renderer;
-const FrameBuilder = render.Frame.Builder;
+const FrameBuilder = render.frame.Builder;
 const AsciiOverlay = render.AsciiOverlay;
-const alphaByte = render.Frame.alphaByte;
+const alphaByte = render.frame.alphaByte;
 const view_options = render.view_options;
 
 const PlatformEvent = @import("platform/Event.zig").Event;

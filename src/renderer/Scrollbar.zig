@@ -1,4 +1,5 @@
-const Scrollbar = @This();
+/// Scrollbar geometry and the renderer's cached scrollbar state.
+pub const Scrollbar = @This();
 
 const std = @import("std");
 const log = std.log.scoped(.scrollbar);
