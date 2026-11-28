@@ -25,3 +25,4 @@ pub const monitor = 0xE11D;
 pub const moon = 0xE11E;
 pub const sun = 0xE178;
 pub const handle_bottom_right = 0xE79D;
+pub const copy = 0xE09E;

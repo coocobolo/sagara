@@ -409,8 +409,11 @@ test "KitOverlay: link menu shows a target and copies on action" {
     const item = kit.tree.find(Id.of("link_menu_copy")) orelse return error.MenuItemMissing;
     const x = item.rect.x + item.rect.w / 2;
     const y = item.rect.y + item.rect.h / 2;
+    try testing.expect(kit.pointerMoved(x, y));
     try testing.expectEqual(KitOverlay.Press.taken, kit.press(x, y));
     try testing.expectEqual(KitOverlay.Release{ .link_menu = .copy }, kit.release(x, y));
+    try testing.expect(kit.linkMenuOpen());
+    try testing.expect(kit.tick(1000));
     try testing.expect(!kit.linkMenuOpen());
 }
 

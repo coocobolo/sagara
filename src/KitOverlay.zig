@@ -20,13 +20,14 @@ const KitPainter = @import("renderer/KitPainter.zig");
 const KitFont = @import("freetype/KitFont.zig");
 const Theme = @import("kit/Theme.zig");
 const memory = @import("kit/memory.zig");
-const frame_ms = @import("kit/motion.zig").frame_ms;
+const kit_motion = @import("kit/motion.zig");
 const text = @import("kit/text.zig");
 const kit_alert = @import("kit/alert.zig");
 const alert_dialog = @import("kit/alert_dialog.zig");
 const kit_lock = @import("kit/lock_screen.zig");
 const toast = @import("kit/toast.zig");
 const tooltip = @import("kit/tooltip.zig");
+const icons = @import("kit/icons.zig");
 const Tree = @import("kit/Tree.zig");
 const kit_widget = @import("kit/wellbeing_widget.zig");
 const Config = @import("config/Config.zig");
@@ -44,6 +45,8 @@ const log = std.log.scoped(.kit_overlay);
 const base_node_capacity = @max(@max(kit_alert.node_max + toast.node_max + kit_widget.node_max + tooltip.nodes(1), alert_dialog.node_max), kit_lock.node_max);
 /// Transparent layer, card, and one popup item row with its label.
 const link_menu_node_max = 4;
+/// How long the green "Copied" state stays before the menu closes.
+const copy_success_hold_ms: u32 = 900;
 const node_capacity = @max(base_node_capacity, link_menu_node_max);
 
 /// Fixed maxima for the configurable URI tooltip layout. Config values are
@@ -143,6 +146,11 @@ pub const LinkHint = struct {
 /// tree borrows it until the next build.
 pub const LinkMenu = struct {
     open: bool = false,
+    /// The state after a successful copy; the row turns green before closing.
+    copied: bool = false,
+    hover: bool = false,
+    copy_elapsed_ms: u32 = 0,
+    motion: kit_motion.Mode = .full,
     x: f32 = 0,
     y: f32 = 0,
     uri: [UrlTable.max_len]u8 = undefined,
@@ -155,10 +163,20 @@ pub const LinkMenu = struct {
         self.x = x;
         self.y = y;
         self.open = true;
+        self.copied = false;
+        self.hover = false;
+        self.copy_elapsed_ms = 0;
+    }
+
+    pub fn markCopied(self: *LinkMenu) void {
+        self.copied = true;
+        self.copy_elapsed_ms = 0;
     }
 
     pub fn close(self: *LinkMenu) void {
         self.open = false;
+        self.copied = false;
+        self.hover = false;
     }
 };
 
@@ -228,6 +246,7 @@ pub fn configure(self: *KitOverlay, options: Options) void {
     self.dialog.duration_ms = duration;
     self.lock_screen.motion = options.ui.motion;
     self.lock_screen.duration_ms = duration;
+    self.link_menu.motion = options.ui.motion;
     self.color_scheme = options.ui.color_scheme;
     self.focus_ring_width = options.ui.focus_ring_width;
     self.focus_ring_opacity = options.ui.focus_ring_opacity;
@@ -384,7 +403,14 @@ pub fn tick(self: *KitOverlay, dt_ms: u64) bool {
     const alert_changed = kit_alert.update(&self.alert, .{ .tick = dt });
     const dialog_changed = if (self.dialog.phase != .closed) alert_dialog.update(&self.dialog, .{ .tick = dt }) != .quiet else false;
     const lock_changed = if (self.lock_screen.isShown()) kit_lock.update(&self.lock_screen, .{ .tick = dt }) != .quiet else false;
-    return dialog_changed or lock_changed or (!scrim_up and (toasts_changed or alert_changed or self.motion == .moving));
+    const menu_changed = if (self.link_menu.open and self.link_menu.copied) blk: {
+        if (self.link_menu.motion == .none) self.link_menu.close() else {
+            self.link_menu.copy_elapsed_ms +|= dt;
+            if (self.link_menu.copy_elapsed_ms >= copy_success_hold_ms) self.link_menu.close();
+        }
+        break :blk true;
+    } else false;
+    return menu_changed or dialog_changed or lock_changed or (!scrim_up and (toasts_changed or alert_changed or self.motion == .moving));
 }
 
 fn minWake(a: ?u32, b: ?u32) ?u32 {
@@ -398,8 +424,8 @@ pub fn wakeMs(self: *const KitOverlay) ?u32 {
     best = minWake(best, self.dialog.phase.wakeMs());
     best = minWake(best, self.alert.wakeMs());
     if (!self.hasScrim()) {
-        if (self.motion == .moving) {
-            best = minWake(best, frame_ms);
+        if (self.motion == .moving or (self.link_menu.open and self.link_menu.copied)) {
+            best = minWake(best, kit_motion.frame_ms);
         }
         best = minWake(best, self.toasts.wakeMs());
     }
@@ -410,6 +436,12 @@ pub fn wakeMs(self: *const KitOverlay) ?u32 {
 /// redraw is due. Toasts keep their time while it is over one of them.
 pub fn pointerMoved(self: *KitOverlay, x: f32, y: f32) bool {
     const id = self.tree.hitTest(x, y);
+    if (self.link_menu.open) {
+        const over = id == link_menu_copy_id;
+        if (over == self.link_menu.hover) return false;
+        self.link_menu.hover = over;
+        return true;
+    }
     if (self.lock_screen.isShown()) {
         const over: kit_lock.Pointer = if (self.lock_screen.hit(id) == .unlock) .unlock else .away;
         return kit_lock.update(&self.lock_screen, .{ .pointer = over }) == .redraw;
@@ -554,7 +586,7 @@ pub fn holdsPress(self: *const KitOverlay) bool {
 pub fn release(self: *KitOverlay, x: f32, y: f32) Release {
     if (self.link_menu.open) {
         if (self.tree.hitTest(x, y) == link_menu_copy_id) {
-            self.link_menu.close();
+            self.link_menu.markCopied();
             return .{ .link_menu = .copy };
         }
         return .quiet;
@@ -758,7 +790,30 @@ fn viewLinkMenu(self: *KitOverlay, theme: *const Theme) !void {
         .radius = Theme.radius_md,
     });
     try self.tree.anchorAt(card, menu.x, menu.y);
-    _ = try popup.item(&self.tree, theme, .{ .id = link_menu_copy_id, .label = "Copy link address" });
+    const copied = menu.copied;
+    const row = try self.tree.open(.{
+        .id = link_menu_copy_id,
+        .pointer = .hand,
+        .axis = .row,
+        .width = .fill,
+        .height = .{ .fixed = popup.item_height },
+        .padding = .symmetric(8, 0),
+        .gap = 8,
+        .cross = .center,
+        .fill = if (menu.hover) theme.accent else .transparent,
+        .radius = Theme.radius_sm,
+    });
+    _ = try self.tree.text(if (copied) "Copied" else "Copy Hyperlink", .{
+        .color = theme.foreground,
+        .width = .fill,
+        .wrap = .ellipsis,
+    });
+    _ = try self.tree.icon(.{
+        .codepoint = if (copied) icons.check else icons.copy,
+        .color = if (copied) theme.success else theme.muted_foreground,
+        .size = Theme.icon,
+    });
+    self.tree.close(row);
     self.tree.close(card);
 }
 
