@@ -1,42 +1,31 @@
-const App = @This();
+pub const std_options: std.Options = .{ .log_level = .debug };
 
 const std = @import("std");
 const builtin = @import("builtin");
 
-const log = std.log.scoped(.app);
-
-pub const std_options: std.Options = .{
-    .log_level = .debug,
-};
-
-const native_os = builtin.os.tag;
-const is_posix = native_os != .windows;
-
-var sighup_pending = std.atomic.Value(bool).init(false);
-
-fn sighupHandler(_: posix.SIG) callconv(.c) void {
-    sighup_pending.store(true, .release);
-}
-
 const posix = std.posix;
 const system = posix.system;
+const native_os = builtin.os.tag;
+
+const log = std.log.scoped(.app);
 
 const sagara = @import("root.zig");
+const signal = @import("signal.zig");
+
 pub const KitOverlay = @import("KitOverlay.zig");
 pub const Modal = @import("Modal.zig");
 pub const Pacing = @import("Pacing.zig");
 pub const Pointer = @import("Pointer.zig");
-const alert_dialog = @import("kit/alert_dialog.zig");
 
 const unicode = sagara.unicode;
-
 const renderer_mod = sagara.renderer;
-const view_options = @import("renderer/view_options.zig");
+
 const Atlas = renderer_mod.Atlas;
-const Window = @import("platform/Window.zig");
-const Platform = @import("platform/Platform.zig");
+
+const Choice = sagara.platform.Choice;
+const Window = sagara.platform.Window;
+const Platform = @import("platform/Platform.zig"); // FIXME if using sagara.platform become repeated calls
 const PlatformEvents = @import("platform/Event.zig");
-const Choice = @import("platform/root.zig").Choice;
 
 const Background = renderer_mod.Background;
 const Cursor = renderer_mod.Cursor;
@@ -44,16 +33,19 @@ const Scrollbar = renderer_mod.Scrollbar;
 const SelectionState = renderer_mod.Selection.State;
 
 const Renderer = renderer_mod.Renderer;
-const dimension_mod = @import("dimension.zig");
-const Dimension = dimension_mod.Dimension;
+const Framebuffer = @import("dimension.zig").Framebuffer;
+
 const FrameBuilder = renderer_mod.Frame.Builder;
-const kit_alert = @import("kit/alert.zig");
-const kit_ascii_canvas = @import("kit/AsciiCanvas.zig");
-const kit_lock_screen = @import("kit/lock_screen.zig");
-const kit_motion = @import("kit/motion.zig");
-const kit_theme = @import("kit/Theme.zig");
-const kit_toast = @import("kit/toast.zig");
-const kit_widget = @import("kit/wellbeing_widget.zig");
+
+const kitmod = sagara.kit;
+// const kit_alert_dialog = @import("kit/alert_dialog.zig");
+// const kit_alert = @import("kit/alert.zig");
+// const kit_ascii_canvas = @import("kit/AsciiCanvas.zig");
+// const kit_lock_screen = @import("kit/lock_screen.zig");
+// const kit_motion = @import("kit/motion.zig");
+// const kit_theme = @import("kit/Theme.zig");
+// const kit_toast = @import("kit/toast.zig");
+// const kit_widget = @import("kit/wellbeing_widget.zig");
 
 const Freetype = sagara.FreeType;
 const Rasterizer = sagara.FreeType.Rasterizer;
@@ -135,6 +127,8 @@ const Cold = struct {
     base_config: *const Config,
 };
 
+const App = @This();
+
 allocator: std.mem.Allocator,
 atlas: Atlas,
 
@@ -175,11 +169,11 @@ local_clock: wellbeing.localtime.Clock = .{},
 /// so dismissing either side keeps the other in sync.
 wellbeing_toast_serial: ?u32 = null,
 /// Null only if the bundled UI fonts could not be loaded on startup.
-kit: ?*KitOverlay = null,
+kit_overlay: ?*KitOverlay = null,
 /// Lazily created instanced renderer for the fullscreen wellbeing ASCII overlay.
 ascii_overlay: ?*renderer_mod.AsciiOverlay = null,
 /// Pre-parsed UTF-8 frame animation loaded from `[wellbeing.ascii] file`, when set.
-ascii_frames: ?kit_ascii_canvas.Frames = null,
+ascii_frames: ?kitmod.AsciiCanvas.Frames = null,
 /// Monotonic animation clock and redraw pacer for the fullscreen ASCII overlay.
 ascii_state: wellbeing.Overlay = .{},
 
@@ -214,7 +208,7 @@ window_focused: bool = true,
 /// The last wellbeing sync error, so a failure that repeats every second is
 /// reported once and its end is reported too; null while syncs succeed.
 wellbeing_sync_error: ?wellbeing.Wellbeing.SyncError = null,
-frame_buffer_size: Dimension(u16),
+frame_buffer_size: Framebuffer,
 /// Top-left pixel origin of cell `(0, 0)` within the framebuffer (scaled inner padding).
 grid_origin: [2]f32 = .{ 0.0, 0.0 },
 
@@ -367,7 +361,7 @@ pub fn init(
     var atlas: Atlas = try .init(gpa, .{});
     errdefer atlas.deinit();
 
-    const decoration_option = view_options.decoration(&active_config);
+    const decoration_option = renderer_mod.view_options.decoration(&active_config);
     var frame_builder: FrameBuilderType = try .init(gpa, .{
         .dim_alpha = active_config.window.dim_alpha,
         .decoration = decoration_option,
@@ -379,10 +373,10 @@ pub fn init(
     var renderer: RendererType = try .init(.{
         .background = active_config.window.background,
         .font_metrics = rasterizer.metrics,
-        .cursor = view_options.cursor(active_config.cursor),
+        .cursor = renderer_mod.view_options.cursor(active_config.cursor),
         .decoration = decoration_option,
-        .scrollbar = view_options.scrollbar(active_config.scrollbar),
-        .selection = view_options.selection(active_config.selection),
+        .scrollbar = renderer_mod.view_options.scrollbar(active_config.scrollbar),
+        .selection = renderer_mod.view_options.selection(active_config.selection),
         .modal_blur = active_config.window.modal.blur,
         .modal_blur_radius = active_config.window.modal.blur_radius,
         // The renderer stores the configured effects; `draw` applies the
@@ -442,13 +436,7 @@ pub fn init(
         std.fs.path.basename(user_cfg_path),
     );
 
-    if (is_posix) {
-        posix.sigaction(.HUP, &.{
-            .handler = .{ .handler = sighupHandler },
-            .mask = posix.sigemptyset(),
-            .flags = 0,
-        }, null);
-    }
+    signal.install();
 
     const kit = createKit(gpa, io, argv0, content_scale, active_config.font.faces.regular);
     errdefer if (kit) |k| k.destroy(gpa);
@@ -513,7 +501,7 @@ pub fn init(
         .content_scale = content_scale,
         .wellbeing_state = wellbeing_state,
         .wellbeing_watch = wellbeing_watch,
-        .kit = kit,
+        .kit_overlay = kit,
         .ascii_frames = ascii_frames,
         .frame_buffer_size = .empty,
         .word_classifier = classifier,
@@ -533,7 +521,7 @@ pub fn deinit(self: *App, gpa: std.mem.Allocator) void {
     self.ascii_frames = null;
     if (self.ascii_overlay) |ao| ao.destroy(gpa);
     self.ascii_overlay = null;
-    if (self.kit) |kit| kit.destroy(gpa);
+    if (self.kit_overlay) |kit| kit.destroy(gpa);
     self.renderer.deinit();
     self.frame_builder.deinit(gpa);
     self.atlas.deinit();
@@ -622,7 +610,7 @@ pub fn run(self: *App) !void {
         if (self.ascii_state.tick(
             dt_clamped,
             self.wellbeingOverlayMode().showsAscii(),
-            self.frame_buffer_size.width > 0 and self.frame_buffer_size.height > 0,
+            self.frame_buffer_size.hasArea(),
             self.config.ui.motion != .none,
             self.config.window.wellbeing_ascii.fps,
         )) {
@@ -688,7 +676,7 @@ pub fn run(self: *App) !void {
             self.setFontSize(size);
         }
 
-        if (self.kit) |kit| {
+        if (self.kit_overlay) |kit| {
             // The real time: a toast whose wakeup is seconds away must not
             // have that sleep clamped, or it would stay several times as long.
             if (kit.tick(dt_ms)) self.applyEffects(.of(.redraw));
@@ -699,9 +687,7 @@ pub fn run(self: *App) !void {
             self.applyEffects(.initMany(&.{ .redraw, .renderer_dirty }));
         }
 
-        if (is_posix and sighup_pending.swap(false, .acq_rel)) {
-            self.reloadConfig();
-        }
+        if (signal.takeHup()) self.reloadConfig();
 
         if (self.cold.config_watcher) |*w| {
             if (w.checkChanged()) {
@@ -777,7 +763,7 @@ fn linkHintEnabled(self: *App) bool {
 }
 
 fn updatePointerShape(self: *App, shift_held: bool) void {
-    const kit_pointer = if (self.kit) |kit|
+    const kit_pointer = if (self.kit_overlay) |kit|
         kit.pointerShape(self.pointer.x / self.content_scale, self.pointer.y / self.content_scale)
     else
         null;
@@ -843,8 +829,8 @@ fn renderFrame(self: *App) !bool {
         null,
     );
 
-    const fb_width: f32 = @floatFromInt(self.frame_buffer_size.width);
-    const fb_height: f32 = @floatFromInt(self.frame_buffer_size.height);
+    const fb_width: f32 = self.frame_buffer_size.toF32().width;
+    const fb_height: f32 = self.frame_buffer_size.toF32().height;
     var background: [3]u8 = undefined;
     for (&background, self.background_color[0..3]) |*out, channel| {
         out.* = @intFromFloat(@round(std.math.clamp(channel, 0, 1) * 255));
@@ -856,18 +842,18 @@ fn renderFrame(self: *App) !bool {
         if (self.ensureAsciiOverlay()) |ao| {
             const theme = self.config.ui.color_scheme.variant(background).theme();
             const accent = self.wellbeingAccent(theme);
-            const backdrop: kit_theme.Color = .{
+            const backdrop: kitmod.Theme.Color = .{
                 .r = theme.background.r,
                 .g = theme.background.g,
                 .b = theme.background.b,
-                .a = 242,
+                .a = 242, // FIXME opt in/out
             };
             ao.prepare(self.allocator, atlas, &self.rasterizer, .{
                 .source = self.asciiSource(),
                 .aspect = self.config.window.wellbeing_ascii.cell_aspect,
                 .time_s = self.ascii_state.timeSeconds(),
                 .progress = self.ascii_state.progress(self.wellbeing_state),
-                .palette = kit_ascii_canvas.Palette.fromTheme(theme, accent),
+                .palette = kitmod.AsciiCanvas.Palette.fromTheme(theme, accent),
                 .backdrop = backdrop,
                 .screen_w = fb_width,
                 .screen_h = fb_height,
@@ -897,7 +883,7 @@ fn renderFrame(self: *App) !bool {
         };
     }
 
-    if (self.kit) |kit| {
+    if (self.kit_overlay) |kit| {
         // The size `handleResize` last saw: asking the window is a
         // round trip to the X server on every frame.
         if (kit.buildFrame(atlas, fb_width / self.content_scale, fb_height / self.content_scale, background, link_hint)) {
@@ -931,7 +917,7 @@ fn renderFrame(self: *App) !bool {
         if (self.ascii_overlay) |ao| ao.draw(atlas, dimension.width, dimension.height);
     }
     self.ascii_state.drawn_last = ascii_ready;
-    if (self.kit) |kit| kit.draw(atlas, dimension.width, dimension.height);
+    if (self.kit_overlay) |kit| kit.draw(atlas, dimension.width, dimension.height);
 
     const swapped_seq = if (latency_trace.enabled) self.latency.?.frameDrawn(latency_trace.now(self.io)) else {};
     const swap_enter = awakeNs(self.io);
@@ -1018,13 +1004,13 @@ fn waitForNextEvent(self: *App, had_data: bool) void {
             },
         ),
     );
-    if (self.kit) |kit| {
+    if (self.kit_overlay) |kit| {
         if (kit.wakeMs()) |wake| other_ms = @min(other_ms, wake);
     }
     const ascii_active = self.wellbeingOverlayMode().showsAscii();
     if (self.ascii_state.wakeMs(
         ascii_active,
-        self.frame_buffer_size.width > 0 and self.frame_buffer_size.height > 0,
+        self.frame_buffer_size.hasArea(),
         self.config.ui.motion != .none,
         self.config.window.wellbeing_ascii.fps,
     )) |ascii_wake| {
@@ -1136,11 +1122,11 @@ fn ringBell(self: *App) void {
     self.window.ringBell(self.config.window.bell.volume);
 }
 
-pub fn handleResize(self: *App, dimension: Dimension(u16)) void {
+pub fn handleResize(self: *App, dimension: Framebuffer) void {
     const frame_buffer_width = dimension.width;
     const frame_buffer_height = dimension.height;
 
-    if (std.meta.eql(self.frame_buffer_size, dimension)) return;
+    if (self.frame_buffer_size.eql(dimension)) return;
 
     self.frame_buffer_size = dimension;
 
@@ -1204,7 +1190,7 @@ fn pasteFromClipboard(self: *App) void {
 
 /// Synchronizes wellbeing alerts and lock screen state with the UI kit overlay.
 fn syncWellbeingKit(self: *App, new_alert_fired: bool) void {
-    const kit = self.kit orelse return;
+    const kit = self.kit_overlay orelse return;
     const wb = self.wellbeing_state;
 
     // If the toast tracking the active wellbeing alert was dismissed or expired,
@@ -1241,12 +1227,12 @@ fn syncWellbeingKit(self: *App, new_alert_fired: bool) void {
             if (kit.dismissToast(serial)) self.applyEffects(.of(.redraw));
             self.wellbeing_toast_serial = null;
         }
-        const hud_layout: kit_lock_screen.Layout = if (overlay_mode.showsAscii()) .hud else .card;
+        const hud_layout: kitmod.lock_screen.Layout = if (overlay_mode.showsAscii()) .hud else .card;
         if (overlay_mode == .ascii_reminder) {
             if (self.ascii_state.break_overlay == .active) {
                 const is_long = wb.focus_state.phase == .long_break;
                 const title: []const u8 = if (is_long) "Long Rest Break" else "Short Rest Break";
-                const tone: kit_lock_screen.Tone = if (wb.isFocusPausedByAlert() or wb.focus_state.paused) .warning else .healthy;
+                const tone: kitmod.lock_screen.Tone = if (wb.isFocusPausedByAlert() or wb.focus_state.paused) .warning else .healthy;
                 const prompt_text = if (wb.current_alert.remaining_s > 0 and wb.current_alert.prompt.len > 0)
                     wb.current_alert.prompt
                 else
@@ -1272,7 +1258,7 @@ fn syncWellbeingKit(self: *App, new_alert_fired: bool) void {
                 return;
             }
             self.ascii_state.reminder_active = true;
-            const title: []const u8, const tone: kit_lock_screen.Tone, const default_total_s: u32 = switch (wb.current_alert.kind) {
+            const title: []const u8, const tone: kitmod.lock_screen.Tone, const default_total_s: u32 = switch (wb.current_alert.kind) {
                 .eyesight => .{ "Rest your eyes", .healthy, @intCast(@max(@as(u64, 1), wb.option.eyesight.duration_ms / 1000)) },
                 .movement => .{ "Stretch and move", .healthy, @intCast(@max(@as(u64, 1), wb.option.movement.duration_ms / 1000)) },
                 .healthy_break => .{ "Time for a healthy break", .healthy, 30 },
@@ -1303,7 +1289,7 @@ fn syncWellbeingKit(self: *App, new_alert_fired: bool) void {
 
         const in_break = wb.focus_state.phase == .short_break or wb.focus_state.phase == .long_break;
         const is_paused = wb.isFocusPausedByAlert() or !in_break or wb.focus_state.paused;
-        const tone: kit_lock_screen.Tone = if (is_paused) .warning else .healthy;
+        const tone: kitmod.lock_screen.Tone = if (is_paused) .warning else .healthy;
         const header_text: []const u8 = if (!in_break)
             "HEALTH REMINDER"
         else if (is_paused)
@@ -1376,7 +1362,7 @@ fn syncWellbeingKit(self: *App, new_alert_fired: bool) void {
             self.wellbeing_toast_serial = null;
         }
         if (!self.window_focused or !self.config.window.toast.enabled) return;
-        const title: []const u8, const kind: kit_toast.Kind = switch (wb.current_alert.kind) {
+        const title: []const u8, const kind: kitmod.toast.Kind = switch (wb.current_alert.kind) {
             .eyesight => .{ "Rest your eyes", .success },
             .movement => .{ "Stretch and move", .success },
             .healthy_break => .{ "Time for a healthy break", .success },
@@ -1398,7 +1384,7 @@ fn syncWellbeingKit(self: *App, new_alert_fired: bool) void {
     }
 }
 
-fn wellbeingWidgetSnapshot(wb: *const wellbeing.Wellbeing) kit_widget.Snapshot {
+fn wellbeingWidgetSnapshot(wb: *const wellbeing.Wellbeing) kitmod.wellbeing_widget.Snapshot {
     const timer = wb.timer();
     const view_now = wb.focus_state;
     const option = wb.option.focus;
@@ -1518,7 +1504,7 @@ pub fn pushFocusedToast(
     toast_cfg: @import("config/overlay.zig").Toast,
     title: []const u8,
     description: []const u8,
-    kind: kit_toast.Kind,
+    kind: kitmod.toast.Kind,
 ) bool {
     if (!focused or !toast_cfg.enabled) return false;
     return kit.push(.{
@@ -1530,16 +1516,16 @@ pub fn pushFocusedToast(
 }
 
 /// Pushes a concise toast notification into the UI kit stack when focused.
-fn notifySimple(self: *App, title: []const u8, description: []const u8, kind: kit_toast.Kind) void {
-    const kit = self.kit orelse return;
+fn notifySimple(self: *App, title: []const u8, description: []const u8, kind: kitmod.toast.Kind) void {
+    const kit = self.kit_overlay orelse return;
     if (pushFocusedToast(kit, self.window_focused, self.config.window.toast, title, description, kind)) {
         self.applyEffects(.of(.redraw));
     }
 }
 
-fn showAlert(self: *App, kind: kit_alert.Kind, title: []const u8, description: []const u8) void {
+fn showAlert(self: *App, kind: kitmod.alert.Kind, title: []const u8, description: []const u8) void {
     if (self.modal.deferOrClearBanner(self.allocator, self.window_focused, self.config.window.banner.enabled, kind, title, description)) {
-        if (self.kit) |kit| {
+        if (self.kit_overlay) |kit| {
             if (kit.showAlert(.{ .kind = kind, .title = title, .description = description })) {
                 self.applyEffects(.of(.redraw));
             }
@@ -1550,7 +1536,7 @@ fn showAlert(self: *App, kind: kit_alert.Kind, title: []const u8, description: [
 /// Surfaces a banner deferred while unfocused when this window gains focus.
 fn applyPendingBanner(self: *App) void {
     const banner = self.modal.takeDeferredBanner(self.allocator, self.window_focused, self.config.window.banner.enabled) orelse return;
-    if (self.kit) |kit| {
+    if (self.kit_overlay) |kit| {
         if (kit.showAlert(banner.request())) {
             self.applyEffects(.of(.redraw));
         }
@@ -1610,7 +1596,7 @@ fn rebuildFont(self: *App, size: u32, scale: f32) bool {
 
     // Invalidate atlas, all cached glyphs are wrong size now
     self.atlas.invalidate();
-    if (self.kit) |kit| kit.glyphsLost(scale);
+    if (self.kit_overlay) |kit| kit.glyphsLost(scale);
 
     // Invalidate frame builder cached generation
     self.frame_builder.last_generation = null;
@@ -1707,15 +1693,15 @@ pub fn reloadConfig(self: *App) void {
     self.background_color = resolved_theme.background.toNormalizedRgba(
         self.config.window.effectiveBackgroundAlpha(self.window_focused),
     );
-    self.renderer.setSelectionOption(view_options.selection(self.config.selection));
-    self.renderer.setScrollbarOption(view_options.scrollbar(self.config.scrollbar));
-    self.renderer.setCursorOption(view_options.cursor(self.config.cursor));
+    self.renderer.setSelectionOption(renderer_mod.view_options.selection(self.config.selection));
+    self.renderer.setScrollbarOption(renderer_mod.view_options.scrollbar(self.config.scrollbar));
+    self.renderer.setCursorOption(renderer_mod.view_options.cursor(self.config.cursor));
     self.pacing.setBlinkPeriods(
         self.config.cursor.blink_interval_ms,
         self.config.cursor.rapid_blink_interval_ms,
     );
     self.updateScrollbarHover();
-    if (self.kit) |kit| {
+    if (self.kit_overlay) |kit| {
         kit.configure(.fromConfig(self.config.ui, self.config.window));
         if (!self.config.window.banner.enabled) {
             self.modal.clearBanner(self.allocator);
@@ -1743,7 +1729,7 @@ pub fn reloadConfig(self: *App) void {
     self.applyEffects(.of(.renderer_dirty));
 
     self.frame_builder.dim_alpha = renderer_mod.Frame.alphaByte(self.config.window.dim_alpha);
-    const decoration_option = view_options.decoration(&self.config);
+    const decoration_option = renderer_mod.view_options.decoration(&self.config);
     self.frame_builder.decoration = decoration_option;
     self.renderer.setDecoration(decoration_option, self.rasterizer.metrics);
 
@@ -1764,7 +1750,7 @@ pub fn reloadConfig(self: *App) void {
     self.wellbeing_state.applyOption(self.config.wellbeing);
     if (self.ascii_frames) |*frames| frames.deinit(self.allocator);
     self.ascii_frames = loadAsciiFrames(self.allocator, self.io, self.config.window.wellbeing_ascii.file);
-    if (self.kit) |kit| {
+    if (self.kit_overlay) |kit| {
         if (widget_default_visible_changed) {
             if (self.config.window.wellbeing_widget.default_visible and self.wellbeing_state.option.enabled) {
                 if (!kit.wellbeingWidgetShown()) _ = kit.toggleWellbeingWidget();
@@ -1847,7 +1833,7 @@ fn handleAction(self: *App, action: sagara.input.Action) void {
             self.openToolWindow("wellbeing", "wellbeing dashboard");
         },
         .wellbeing_widget => if (self.wellbeing_state.option.enabled) {
-            if (self.kit) |kit| {
+            if (self.kit_overlay) |kit| {
                 if (kit.toggleWellbeingWidget()) self.applyEffects(.of(.redraw));
                 self.syncWellbeingKit(false);
             }
@@ -1865,7 +1851,7 @@ fn handleAction(self: *App, action: sagara.input.Action) void {
         .wellbeing_dismiss => {
             self.wellbeing_state.dismissAlert();
             self.wellbeing_toast_serial = null;
-            if (self.kit) |kit| {
+            if (self.kit_overlay) |kit| {
                 _ = kit.dismissAll();
                 _ = kit.dismissAlert();
                 _ = kit.dialogInput(.dismiss);
@@ -1874,19 +1860,19 @@ fn handleAction(self: *App, action: sagara.input.Action) void {
             self.syncWellbeingKit(false);
         },
         .toast_dismiss => {
-            if (self.kit != null and self.kit.?.dismissOldest()) {
+            if (self.kit_overlay != null and self.kit_overlay.?.dismissOldest()) {
                 self.applyEffects(.of(.redraw));
                 self.syncWellbeingKit(false);
             } else if (self.wellbeing_state.current_alert.kind != .none) {
                 self.wellbeing_state.dismissAlert();
                 self.applyEffects(.of(.redraw));
                 self.syncWellbeingKit(false);
-            } else if (self.kit != null and self.kit.?.dismissAlert()) {
+            } else if (self.kit_overlay != null and self.kit_overlay.?.dismissAlert()) {
                 self.applyEffects(.of(.redraw));
             }
         },
         .toast_activate => {
-            const dismissed = self.kit != null and self.kit.?.dismissOldest();
+            const dismissed = self.kit_overlay != null and self.kit_overlay.?.dismissOldest();
             if (self.wellbeing_state.current_alert.kind != .none) {
                 self.wellbeing_state.skipFocus(self.wallMs());
                 self.ringBell();
@@ -2060,7 +2046,7 @@ pub fn requestQuit(self: *App) void {
         .ask_if_running => self.programRunning(),
         .close => false,
     };
-    const kit = self.kit orelse {
+    const kit = self.kit_overlay orelse {
         self.confirmQuit();
         return;
     };
@@ -2085,7 +2071,7 @@ pub fn requestQuit(self: *App) void {
         .ask => self.programRunning(),
     };
     const program = if (running) self.foregroundProgram(&name_buf) else null;
-    var body_buf: [alert_dialog.body_capacity]u8 = undefined;
+    var body_buf: [kitmod.alert_dialog.body_capacity]u8 = undefined;
     if (kit.openDialog(Modal.quitDialogRequest(
         self.config.window.alert_dialog.icon,
         self.config.window.alert_dialog.default_focus,
@@ -2111,7 +2097,7 @@ fn foregroundProgram(self: *const App, buf: []u8) ?[]const u8 {
 }
 
 /// Applies an outcome of the kit's dialog across quit and clipboard prompts.
-fn applyDialogOutcome(self: *App, outcome: alert_dialog.Outcome) void {
+fn applyDialogOutcome(self: *App, outcome: kitmod.alert_dialog.Outcome) void {
     if (outcome == .quiet) return;
     self.applyEffects(.of(.redraw));
     switch (self.modal.resolveDialogOutcome(outcome, self.dialogTakesInput())) {
@@ -2130,7 +2116,7 @@ fn applyDialogOutcome(self: *App, outcome: alert_dialog.Outcome) void {
 }
 
 fn dialogTakesInput(self: *const App) bool {
-    const kit = self.kit orelse return false;
+    const kit = self.kit_overlay orelse return false;
     return kit.dialogTakesInput();
 }
 
@@ -2149,7 +2135,7 @@ fn confirmQuit(self: *App) void {
 
 fn hasModalOverlay(self: *const App) bool {
     if (self.wellbeing_state.input_locked) return true;
-    if (self.kit) |kit| return kit.hasScrim();
+    if (self.kit_overlay) |kit| return kit.hasScrim();
     return false;
 }
 
@@ -2193,7 +2179,7 @@ fn routeKeyToUi(self: *App, maybe_key: ?sagara.input.Key, mods: sagara.input.Mod
         return true;
     }
 
-    if (self.kit) |kit| {
+    if (self.kit_overlay) |kit| {
         if (kit.lockScreenTakesInput()) {
             if (!k.isModifier()) self.dismissWellbeingOverlay();
             return true;
@@ -2220,9 +2206,9 @@ fn handleLockScreenKey(self: *App, k: sagara.input.Key, mods: sagara.input.Modif
         return;
     }
 
-    const kit = self.kit orelse return;
+    const kit = self.kit_overlay orelse return;
     if (!kit.lockScreenTakesInput() or mods.ctrl or mods.alt or mods.super) return;
-    const event: kit_lock_screen.Event = switch (k) {
+    const event: kitmod.lock_screen.Event = switch (k) {
         .tab => .focus,
         .enter, .kp_enter, .space => .activate,
         else => return,
@@ -2235,7 +2221,7 @@ fn handleLockScreenKey(self: *App, k: sagara.input.Key, mods: sagara.input.Modif
 }
 
 fn handleDialogKey(self: *App, k: sagara.input.Key, mods: sagara.input.Modifiers) void {
-    const kit = self.kit orelse {
+    const kit = self.kit_overlay orelse {
         if (self.modal.phase == .quit_confirm) self.confirmQuit();
         return;
     };
@@ -2372,13 +2358,13 @@ fn handleClipboard(self: *App) void {
 
 fn maybeOpenClipboardDialog(self: *App) void {
     if (!self.modal.canOpenClipboardDialog(self.window_focused, self.wellbeing_state.input_locked)) return;
-    const kit = self.kit orelse {
+    const kit = self.kit_overlay orelse {
         denyPendingClipboard(self.modal.takePendingClipboard(), &self.driver);
         return;
     };
     var name_buf: [32]u8 = undefined;
     const program = self.foregroundProgram(&name_buf);
-    var body_buf: [alert_dialog.body_capacity]u8 = undefined;
+    var body_buf: [kitmod.alert_dialog.body_capacity]u8 = undefined;
     const req = Modal.clipboardAskDialogRequest(
         self.modal.pending_clipboard,
         self.config.window.alert_dialog.icon,
@@ -2422,7 +2408,7 @@ fn reconcilePendingClipboard(self: *App) void {
         .none => {},
         .allow => |res| {
             if (res.dismiss_dialog) {
-                if (self.kit) |kit| _ = kit.dialogInput(.dismiss);
+                if (self.kit_overlay) |kit| _ = kit.dialogInput(.dismiss);
             }
             allowPendingClipboard(self.allocator, res.pending, self.modal.clipboard_buf, &self.window, &self.driver);
             self.applyEffects(.of(.redraw));
@@ -2430,7 +2416,7 @@ fn reconcilePendingClipboard(self: *App) void {
         },
         .deny => |res| {
             if (res.dismiss_dialog) {
-                if (self.kit) |kit| _ = kit.dialogInput(.dismiss);
+                if (self.kit_overlay) |kit| _ = kit.dialogInput(.dismiss);
             }
             denyPendingClipboard(res.pending, &self.driver);
             self.applyEffects(.of(.redraw));
@@ -2625,7 +2611,7 @@ fn onMouseButton(self: *App, event: PlatformEvents.MouseButtonEvent) void {
 
     if (event.button == .left) {
         if (press) {
-            if (self.kit) |kit| {
+            if (self.kit_overlay) |kit| {
                 const lx = self.pointer.x / self.content_scale;
                 const ly = self.pointer.y / self.content_scale;
                 if (!self.wellbeing_state.input_locked and kit.lockScreenTakesInput() and kit.lockScreenHit(lx, ly) == .scrim) {
@@ -2640,7 +2626,7 @@ fn onMouseButton(self: *App, event: PlatformEvents.MouseButtonEvent) void {
                         return;
                     },
                     .scrim => {
-                        const outcome: alert_dialog.Event = if (self.config.window.modal.on_outside_click == .close) .dismiss else .blur;
+                        const outcome: kitmod.alert_dialog.Event = if (self.config.window.modal.on_outside_click == .close) .dismiss else .blur;
                         self.applyDialogOutcome(kit.dialogInput(outcome));
                         return;
                     },
@@ -2649,7 +2635,7 @@ fn onMouseButton(self: *App, event: PlatformEvents.MouseButtonEvent) void {
             if (modal_active) return;
             if (scrollback_used > 0 and self.handleScrollbarClick()) return;
         } else {
-            if (self.kit) |kit| {
+            if (self.kit_overlay) |kit| {
                 // A dialog button is taken when the pointer is let go
                 // on it.
                 if (kit.holdsPress()) {
@@ -2731,8 +2717,8 @@ fn handleScrollbarRelease(self: *App) bool {
 fn handleScrollbarClick(self: *App) bool {
     const frame = self.driver.getFrame();
     if (frame.is_alternate or frame.scrollback_used == 0) return false;
-    const frame_width: f32 = @floatFromInt(self.frame_buffer_size.width);
-    const frame_height: f32 = @floatFromInt(self.frame_buffer_size.height);
+    const frame_width: f32 = self.frame_buffer_size.toF32().width;
+    const frame_height: f32 = self.frame_buffer_size.toF32().height;
     const mouse_x = self.pointer.x;
     const mouse_y = self.pointer.y;
     if (!self.renderer.scrollbar.containsClickX(frame_width, mouse_x)) return false;
@@ -2761,7 +2747,7 @@ fn handleScrollbarDrag(self: *App) bool {
     if (!self.pointer.scrollbar_dragging) return false;
 
     const frame = self.driver.getFrame();
-    const frame_height: f32 = @floatFromInt(self.frame_buffer_size.height);
+    const frame_height: f32 = self.frame_buffer_size.toF32().height;
     const thumb = self.scrollbarThumb();
     if (thumb.travel(frame_height) <= 0) return true; // consumed, nothing to move
 
@@ -2778,7 +2764,7 @@ fn handleScrollbarDrag(self: *App) bool {
 /// draws it, minimum height included.
 fn scrollbarThumb(self: *const App) Scrollbar.Thumb {
     const frame = self.driver.getFrame();
-    const frame_height: f32 = @floatFromInt(self.frame_buffer_size.height);
+    const frame_height: f32 = self.frame_buffer_size.toF32().height;
     const fracs: Scrollbar.Fractions = .of(frame.active_rows, frame.scrollback_used, frame.viewport_offset);
     return .of(frame_height, fracs.top, fracs.height, self.renderer.scrollbar.option.min_thumb_height);
 }
@@ -2794,7 +2780,7 @@ fn updateScrollbarHover(self: *App) void {
     const frame = self.driver.getFrame();
     const new_hover = blk: {
         if (self.hasModalOverlay() or frame.scrollback_used == 0 or frame.is_alternate) break :blk false;
-        const fb_w: f32 = @floatFromInt(self.frame_buffer_size.width);
+        const fb_w: f32 = self.frame_buffer_size.toF32().width;
         break :blk sb.containsHoverX(fb_w, self.pointer.x);
     };
 
@@ -2870,7 +2856,7 @@ fn sendMouseMotion(self: *App, col: u16, row: u16) void {
 fn onCursorEnter(self: *App, entered: bool) void {
     if (entered) return;
     self.showPointer();
-    if (self.kit) |kit| {
+    if (self.kit_overlay) |kit| {
         if (kit.pointerLeft()) self.applyEffects(.of(.redraw));
     }
 }
@@ -2881,7 +2867,7 @@ fn onCursorPos(self: *App, x: f64, y: f64) void {
         self.platform.isKeyDown(self.window, .left_shift) or
         self.platform.isKeyDown(self.window, .right_shift);
     defer self.updatePointerShape(shift_held);
-    if (self.kit) |kit| {
+    if (self.kit_overlay) |kit| {
         if (kit.pointerMoved(self.pointer.x / self.content_scale, self.pointer.y / self.content_scale)) self.applyEffects(.of(.redraw));
         if (kit.holdsPress()) return;
     }
@@ -2992,10 +2978,6 @@ fn onFocus(self: *App, focused: bool) void {
 }
 
 fn onFramebufferSize(self: *App, width: u32, height: u32) void {
-    const dim = dimension_mod.framebufferDimension(width, height) orelse {
-        log.warn("onFramebufferSize: ignoring out-of-range framebuffer {}x{}", .{ width, height });
-        return;
-    };
     // The backend reports a scale change just before the framebuffer size it
     // causes (wl_window.c, fractionalScaleHandlePreferredScale). Applying
     // the scale first resizes the grid once, with the new font; otherwise
@@ -3005,8 +2987,12 @@ fn onFramebufferSize(self: *App, width: u32, height: u32) void {
         self.content_scale_pending = 0;
         self.applyContentScale(scale);
     }
+
     // A no-op when applyContentScale already resized to this size.
-    self.handleResize(dim);
+    self.handleResize(Framebuffer.fromPixels(width, height) orelse {
+        log.warn("onFramebufferSize: ignoring out-of-range framebuffer {}x{}", .{ width, height });
+        return;
+    });
 }
 
 fn onContentScale(self: *App, x: f32, y: f32) void {
@@ -3037,7 +3023,7 @@ fn ensureAsciiOverlay(self: *App) ?*renderer_mod.AsciiOverlay {
     return ao;
 }
 
-fn asciiSource(self: *const App) kit_ascii_canvas.Source {
+fn asciiSource(self: *const App) kitmod.AsciiCanvas.Source {
     if (self.config.window.wellbeing_ascii.scene == .file) {
         if (self.ascii_frames) |*frames| return .{ .frames = frames };
         return .{ .procedural = .spin_3d };
@@ -3045,14 +3031,14 @@ fn asciiSource(self: *const App) kit_ascii_canvas.Source {
     return .{ .procedural = self.config.window.wellbeing_ascii.scene.toProcedural() orelse .spin_3d };
 }
 
-fn wellbeingAccent(self: *const App, theme: *const kit_theme) kit_theme.Color {
+fn wellbeingAccent(self: *const App, theme: *const kitmod.Theme) kitmod.Theme.Color {
     const wb = self.wellbeing_state;
     if (wb.current_alert.kind == .screen_limit) return theme.destructive;
     if (wb.isFocusPausedByAlert()) return theme.warning;
     return theme.success;
 }
 
-fn loadAsciiFrames(gpa: std.mem.Allocator, io: std.Io, maybe_path: ?[*:0]const u8) ?kit_ascii_canvas.Frames {
+fn loadAsciiFrames(gpa: std.mem.Allocator, io: std.Io, maybe_path: ?[*:0]const u8) ?kitmod.AsciiCanvas.Frames {
     const path_z = maybe_path orelse return null;
     const path = std.mem.span(path_z);
     if (path.len == 0) return null;
@@ -3060,13 +3046,13 @@ fn loadAsciiFrames(gpa: std.mem.Allocator, io: std.Io, maybe_path: ?[*:0]const u
         io,
         path,
         gpa,
-        .limited(kit_ascii_canvas.Frames.max_file_bytes + 1),
+        .limited(kitmod.AsciiCanvas.Frames.max_file_bytes + 1),
     ) catch |err| {
         log.warn("cannot read ASCII animation file {s}: {t}; falling back to built-in scene", .{ path, err });
         return null;
     };
     defer gpa.free(bytes);
-    return kit_ascii_canvas.Frames.parse(gpa, bytes) catch |err| {
+    return kitmod.AsciiCanvas.Frames.parse(gpa, bytes) catch |err| {
         log.warn("invalid ASCII animation file {s}: {t}; falling back to built-in scene", .{ path, err });
         return null;
     };

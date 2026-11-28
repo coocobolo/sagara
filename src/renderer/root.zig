@@ -17,6 +17,7 @@ pub const Dimension = @import("../dimension.zig").Dimension;
 pub const DirtyFlags = @import("dirty.zig").DirtyFlags;
 pub const KitPainter = @import("KitPainter.zig");
 pub const AsciiOverlay = @import("AsciiOverlay.zig");
+pub const view_options = @import("view_options.zig");
 
 test {
     _ = @import("ascii_overlay_test.zig");
