@@ -12,6 +12,7 @@ const harness = @import("harness.zig");
 const invariants = @import("invariants.zig");
 const Source = harness.Source;
 const term = @import("../term/term.zig");
+const UrlTable = @import("../term/UrlTable.zig");
 const test_option = @import("../term/test_fixtures.zig").test_option;
 const hyperlink = @import("../hyperlink.zig");
 const config_hyperlink = @import("../config/hyperlink.zig");
@@ -98,6 +99,24 @@ fn run(src: *Source) !void {
     if (src.chance("reset", 1, 2)) t.feed("\x1b]8;;\x1b\\");
     if (src.chance("ris", 1, 8)) t.feed("\x1bc");
     if (src.chance("resize", 1, 4)) t.resize(9, 17);
+    try invariants.expectTerminal(&t);
+    try expectLinks(&t);
+
+    // A bounded, deterministic churn reaches URL saturation on every fuzz
+    // input, so the miss gate and the combined sweep are checked on live
+    // styles, not just by unit tests.
+    const churn = src.range("url churn", usize, UrlTable.capacity / 2, UrlTable.capacity + 128);
+    var churn_buf: [48]u8 = undefined;
+    for (0..churn) |i| {
+        const churn_uri = try std.fmt.bufPrint(&churn_buf, "https://churn.example/{d}", .{i});
+        t.feed("\x1b]8;;");
+        t.feed(churn_uri);
+        t.feed("\x07");
+        if (i % 64 == 0) {
+            try invariants.expectTerminal(&t);
+            try expectLinks(&t);
+        }
+    }
     try invariants.expectTerminal(&t);
     try expectLinks(&t);
 }

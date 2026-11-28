@@ -10,6 +10,7 @@
 //!                      window dragging, height-only resizes
 //!   corpus.zig         real PTY captures through Terminal: UTF-8 decoding,
 //!                      parsing and screen work
+//!   link_churn.zig     saturated URL table plus ED 2 and unique OSC 8 links
 
 const std = @import("std");
 
@@ -25,6 +26,7 @@ pub const scroll_stream = @import("scroll_stream.zig");
 pub const zero_row = @import("zero_row.zig");
 pub const reflow = @import("reflow.zig");
 pub const corpus = @import("corpus.zig");
+pub const link_churn = @import("link_churn.zig");
 
 /// Prefix of every Result.case in this suite.
 pub const suite = "term";
@@ -35,6 +37,7 @@ pub fn run(io: Io, gpa: Allocator, options: Options, results: *std.ArrayList(Res
     try zero_row.run(io, gpa, options, results);
     try reflow.run(io, gpa, options, results);
     try corpus.run(io, gpa, options, results);
+    try link_churn.run(io, gpa, options, results);
 }
 
 /// Hash of everything a screen shows: every scrollback and active row
