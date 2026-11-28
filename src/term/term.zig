@@ -23,6 +23,7 @@ const Color = @import("cell.zig").Color;
 const CellKind = @import("cell.zig").Kind;
 const Rgb = Color.Rgb;
 const Frame = @import("Frame.zig").Frame;
+const UrlTable = @import("UrlTable.zig");
 
 const Screen = @import("screen.zig").Screen;
 const dispatcher = @import("dispatcher.zig");
@@ -43,6 +44,12 @@ pub const max_title_len = Title.max_len;
 pub const max_answerback_len = 32;
 /// Longest TERM value XTGETTCAP can report (`TermName`).
 pub const max_term_name_len = 64;
+
+// Canonical `OSC 8 ; ; URI ST` spends three bytes before the URI. Derive the
+// transport buffer from the table so the two limits cannot drift; `8;URI` and
+// `8;<id>;URI` simply leave part of it unused.
+const osc8_prefix_len = 3;
+const osc_buf_len = UrlTable.max_len + osc8_prefix_len;
 
 const log = std.log.scoped(.term);
 
@@ -718,7 +725,7 @@ pub fn Terminal(comptime option: Option) type {
         /// OSC 52 decoding and the pending clipboard request.
         clipboard: Clipboard,
         /// The OSC string being collected. One longer than the buffer is dropped.
-        osc_buf: [1024]u8 = undefined,
+        osc_buf: [osc_buf_len]u8 = undefined,
         osc_len: usize = 0,
         osc_overflow: bool = false,
 

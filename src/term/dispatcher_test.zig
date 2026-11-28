@@ -13,6 +13,7 @@ const Color = @import("cell.zig").Color;
 const SavedCursor = @import("cell.zig").SavedCursor;
 
 const Palette = @import("Palette.zig").Palette;
+const UrlTable = @import("UrlTable.zig");
 const Frame = @import("Frame.zig").Frame(test_option);
 const Rgb = Color.Rgb;
 const ansi = @import("../color/ansi.zig");
@@ -4681,8 +4682,8 @@ test "osc 8: a maximum-length URI survives the frame snapshot" {
     var frame = try Frame.init(alloc);
     defer frame.deinit(alloc);
 
-    // osc_buf holds the code and two separators before the URI.
-    const uri = "u" ** (1024 - 3);
+    // The canonical `8;;` prefix occupies three bytes of osc_buf.
+    const uri = "u" ** UrlTable.max_len;
     t.feed("\x1b]8;;" ++ uri ++ "\x1b\\A");
     try testing.expect(t.snapshot(&frame));
 
@@ -4691,6 +4692,33 @@ test "osc 8: a maximum-length URI survives the frame snapshot" {
     const from_frame = frame.hyperlink(id).?;
     try testing.expectEqual(uri.len, from_frame.len);
     try testing.expectEqualStrings(uri, from_frame);
+}
+
+test "osc 8: one byte past the maximum URI is dropped whole" {
+    var t = try Term.init(alloc);
+    defer t.deinit(alloc);
+
+    t.feed("\x1b]8;;https://example.com\x07");
+    try testing.expectEqualStrings("https://example.com", t.hyperlink().?);
+
+    t.feed("\x1b]8;;" ++ "u" ** (UrlTable.max_len + 1) ++ "\x07");
+    try testing.expectEqualStrings("https://example.com", t.hyperlink().?);
+}
+
+test "osc 8: an id parameter shortens the reachable URI by its length" {
+    var t = try Term.init(alloc);
+    defer t.deinit(alloc);
+    var frame = try Frame.init(alloc);
+    defer frame.deinit(alloc);
+
+    const id = "id=x";
+    const uri = "u" ** (UrlTable.max_len - 3 - id.len);
+    t.feed("\x1b]8;" ++ id ++ ";" ++ uri ++ "\x07A");
+    try testing.expect(t.snapshot(&frame));
+
+    const link_id = frame.styleOf(frame.cellAt(0, 0)).linkId();
+    try testing.expect(link_id != 0);
+    try testing.expectEqualStrings(uri, frame.hyperlink(link_id).?);
 }
 
 test "osc 8: oversized URI is dropped whole and RIS clears the link" {

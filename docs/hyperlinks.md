@@ -85,8 +85,9 @@ limits and cannot be configured.
 
 ## Limits
 
-- A URI longer than 1024 bytes, or beyond the OSC payload buffer, is dropped
-  whole rather than truncated.
+- A URI longer than 1024 bytes is dropped whole rather than truncated. With an
+  `id=` parameter the reachable URI is shorter by the parameter's length;
+  neither form is ever truncated.
 - Up to 1024 links are kept per screen; the current frame snapshot carries at
   most 16 URIs. Links beyond that are drawn but cannot be hovered or opened.
 - This is explicit OSC 8 support. Plain-text URLs are not detected, so a URL
