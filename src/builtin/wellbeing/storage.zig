@@ -1,4 +1,4 @@
-//! The wellbeing state file and the side files that let several Rex
+//! The wellbeing state file and the side files that let several Sagara
 //! processes (one per window) share it.
 //!
 //! `save` replaces the file atomically (temporary file plus rename), so a

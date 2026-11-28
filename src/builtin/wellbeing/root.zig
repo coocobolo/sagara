@@ -30,7 +30,7 @@ pub const Wellbeing = struct {
     /// Wall-clock second of the last poll; polls run at most once a second.
     last_poll_utc_s: i64 = 0,
     /// Held from `open` to `close`; null in a process that never opened the
-    /// shared state (tests, `rex wellbeing print`).
+    /// shared state (tests, `sagara wellbeing print`).
     presence: ?storage.Presence = null,
     tracker_engine: tracker.Tracker,
     reminders_engine: reminders.RemindersEngine,
@@ -155,7 +155,7 @@ pub const Wellbeing = struct {
     }
 
     /// Restores saved data and the focus phase without joining the shared
-    /// state (for `rex wellbeing print`). On error the current data is kept.
+    /// state (for `sagara wellbeing print`). On error the current data is kept.
     pub fn loadState(self: *Wellbeing, io: Io, default_state_dir: []const u8) storage.LoadError!void {
         self.data = try storage.load(io, self.stateDir(default_state_dir), self.option.privacy.state_filename);
         self.base = self.data;

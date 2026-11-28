@@ -64,7 +64,7 @@ test "chart: the share strip cuts its width by each part's share" {
     var fixture: Fixture = .{};
     var tree = fixture.tree();
     const parts = [_]chart.Part{
-        .{ .label = "Rex", .value = 1, .fill = Theme.dark.primary },
+        .{ .label = "Sagara", .value = 1, .fill = Theme.dark.primary },
         .{ .label = "Shell", .value = 3, .fill = Theme.dark.info },
     };
     try chart.share(&tree, &Theme.dark, .bar, &parts);
@@ -313,7 +313,7 @@ test "chart: donut slices share the square and the gaps" {
     var fixture: Fixture = .{};
     var tree = fixture.tree();
     const parts = [_]chart.Part{
-        .{ .id = Tree.Id.of("part").item(0), .label = "Rex", .value = 1, .fill = Theme.dark.primary },
+        .{ .id = Tree.Id.of("part").item(0), .label = "Sagara", .value = 1, .fill = Theme.dark.primary },
         .{ .id = Tree.Id.of("part").item(1), .label = "Shell", .value = 3, .fill = Theme.dark.info },
     };
     try chart.share(&tree, &Theme.dark, .donut, &parts);

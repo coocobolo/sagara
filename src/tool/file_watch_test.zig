@@ -79,5 +79,5 @@ test "file watch: removing the directory ends the watch" {
 
 test "file watch: a missing directory fails to start" {
     if (builtin.os.tag != .linux) return error.SkipZigTest;
-    try testing.expectError(error.FileNotFound, FileWatch.create(testing.allocator, ".zig-cache/tmp/rex-no-such-dir", "wb.bin", countNotify));
+    try testing.expectError(error.FileNotFound, FileWatch.create(testing.allocator, ".zig-cache/tmp/sagara-no-such-dir", "wb.bin", countNotify));
 }

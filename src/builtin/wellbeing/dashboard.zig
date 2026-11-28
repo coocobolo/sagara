@@ -50,7 +50,7 @@ pub fn render(
     var pos: usize = 0;
 
     if (!appendStr(buf, &pos, "\n  ┌────────────────────────────────────────────────────────┐\n")) return buf[0..0];
-    if (!appendStr(buf, &pos, "  │                 REX DIGITAL WELLBEING                  │\n")) return buf[0..0];
+    if (!appendStr(buf, &pos, "  │                 SAGARA DIGITAL WELLBEING                  │\n")) return buf[0..0];
     if (!appendStr(buf, &pos, "  ├────────────────────────────────────────────────────────┤\n")) return buf[0..0];
 
     // Screen Time Today

@@ -177,7 +177,7 @@ pub const Context = struct {
     io: std.Io,
     /// The config read at start, system file then user file.
     config: *const Config,
-    /// Rex's state directory (`dirs.Application.state`).
+    /// Sagara's state directory (`dirs.Application.state`).
     state_dir: []const u8,
     /// User config file path (`config_paths.user`).
     config_path: []const u8 = "",
@@ -193,7 +193,7 @@ pub const Context = struct {
     input_origin: InputOrigin = .{},
     /// UI font measurer for pointer-to-caret mapping (`null` in headless tests).
     text_measurer: ?kit.text.Measurer = null,
-    /// Spawns a detached sibling tool window (`rex <subcommand>`).
+    /// Spawns a detached sibling tool window (`sagara <subcommand>`).
     tool_launcher: ToolLauncher = .{},
 };
 
@@ -266,7 +266,7 @@ fn Host(comptime Tool: type) type {
             const home = try environ.getAlloc(gpa, "HOME");
             errdefer gpa.free(home);
 
-            var directories = try dirs.Application.resolve(gpa, "rex", home, &envmap);
+            var directories = try dirs.Application.resolve(gpa, "sagara", home, &envmap);
             errdefer directories.deinit(gpa);
 
             const user_config_path = try config_paths.user(gpa, &directories);
@@ -279,7 +279,7 @@ fn Host(comptime Tool: type) type {
             };
             if (!alone) {
                 lock.close(io);
-                writeStderr("rex: " ++ Tool.name ++ " is already open\n");
+                writeStderr("sagara: " ++ Tool.name ++ " is already open\n");
                 std.process.exit(1);
             }
             errdefer {
@@ -553,14 +553,14 @@ fn Host(comptime Tool: type) type {
                 .stderr = .ignore,
                 .pgid = 0,
             }) catch |err| {
-                log.err("cannot start rex {s}: {t}", .{ subcommand, err });
+                log.err("cannot start sagara {s}: {t}", .{ subcommand, err });
                 return;
             };
             if (child.id) |pid| {
                 if (std.Thread.spawn(.{}, reapChild, .{pid})) |reaper| {
                     reaper.detach();
                 } else |err| {
-                    log.warn("no reaper thread for rex {s} ({t}); pid {d} stays a zombie until exit", .{ subcommand, err, pid });
+                    log.warn("no reaper thread for sagara {s} ({t}); pid {d} stays a zombie until exit", .{ subcommand, err, pid });
                 }
             }
         }

@@ -1,6 +1,6 @@
 # UI kit
 
-The kit draws Rex's own interface: transient surfaces in the terminal window
+The kit draws Sagara's own interface: transient surfaces in the terminal window
 and settings and the wellbeing dashboard in their own windows. The decision
 behind it is ADR 0008 (`docs/decisions/`), with the state and view model in
 ADR 0009. This page is the working spec: the model, the components and how

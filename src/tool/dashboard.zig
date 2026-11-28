@@ -241,7 +241,7 @@ pub const State = struct {
     scheme: ColorScheme,
     /// Theme resolved from the terminal background when `scheme == .auto`.
     auto_theme: *const Theme = &Theme.dark,
-    /// Spawns `rex settings` when "Wellbeing settings…" is clicked.
+    /// Spawns `sagara settings` when "Wellbeing settings…" is clicked.
     tool_launcher: host.ToolLauncher = .{},
     /// In logical pixels, from the last `size` event.
     width: f32 = 0,

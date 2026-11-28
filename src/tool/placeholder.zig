@@ -1,7 +1,7 @@
 //! A tool with nothing real in it, to prove the host, the sidebar frame
 //! and the popup layer (ticket 95): a few sections under headings, a pane
 //! that names the current one, and a dropdown whose list is a popup. The
-//! dropdown changes only its own label. Opened by the hidden `rex tool`
+//! dropdown changes only its own label. Opened by the hidden `sagara tool`
 //! subcommand.
 
 const std = @import("std");
@@ -17,7 +17,7 @@ const Id = kit.Tree.Id;
 
 /// Names the lock file and the window.
 pub const name = "tool";
-pub const title = "Rex tool";
+pub const title = "Sagara tool";
 
 const groups = [_]sidebar.Group{
     .{ .label = "Terminal", .items = &.{

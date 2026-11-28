@@ -1477,7 +1477,7 @@ test "dashboard: renders card output cleanly" {
     var buf: [2048]u8 = undefined;
     const card = dashboard.render(&data, 4 * std.time.ms_per_hour, &buf);
     try testing.expect(card.len > 0);
-    try testing.expect(std.mem.indexOf(u8, card, "REX DIGITAL WELLBEING") != null);
+    try testing.expect(std.mem.indexOf(u8, card, "SAGARA DIGITAL WELLBEING") != null);
     try testing.expect(std.mem.indexOf(u8, card, "nvim") != null);
     try testing.expect(std.mem.indexOf(u8, card, "claude") != null);
 }

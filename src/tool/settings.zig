@@ -1,4 +1,4 @@
-//! Settings window (`rex settings`): sidebar-navigated form generated from
+//! Settings window (`sagara settings`): sidebar-navigated form generated from
 //! `config.keys.table`, saving edits immediately via `config.writer.writeKey`
 //! and validating through `config.Loaded.load`.
 
@@ -47,7 +47,7 @@ const Id = kit.Tree.Id;
 const log = std.log.scoped(.tool);
 
 pub const name = "settings";
-pub const title = "Rex Settings";
+pub const title = "Sagara Settings";
 
 pub const node_max = 1600;
 pub const line_max = 1024;
@@ -253,7 +253,7 @@ const key_meta_table = [_]KeyMetaEntry{
     .{ .section = .clipboard, .name = "osc52_read", .label = "Clipboard Read (OSC 52)", .description = "Allow programs inside the terminal to read text from your clipboard." },
     .{ .section = .hyperlink, .name = "enabled", .label = "Enable Links", .description = "Let Ctrl+click open OSC 8 hyperlinks in the terminal." },
     .{ .section = .hyperlink, .name = "underline", .label = "Underline Links", .description = "Underline added to linked text: never, always, or only on hover." },
-    .{ .section = .hyperlink, .name = "underline_style", .label = "Underline Style", .description = "Style of the underline Rex adds to linked text; explicit SGR underlines keep their own style." },
+    .{ .section = .hyperlink, .name = "underline_style", .label = "Underline Style", .description = "Style of the underline Sagara adds to linked text; explicit SGR underlines keep their own style." },
     .{ .section = .hyperlink, .name = "show_targets", .label = "Show Targets", .description = "When to show the target URI while hovering a link." },
     .{ .section = .hyperlink, .name = "target_style", .label = "Target Style", .description = "How a long target URI is shown: multiline, head and tail, or one wide line." },
     .{ .section = .hyperlink, .name = "tooltip_head_bytes", .label = "Tooltip Head Bytes", .description = "How many leading bytes of a long URI the head+tail layout keeps." },
@@ -295,7 +295,7 @@ const key_meta_table = [_]KeyMetaEntry{
 
     .{ .section = .shell, .name = "program", .label = "Shell Program", .description = "Path to your preferred shell executable, or Automatic for your default shell." },
     .{ .section = .shell, .name = "argument", .label = "Shell Arguments", .description = "Arguments passed to the shell on startup." },
-    .{ .section = .shell, .name = "working_directory", .label = "Working Directory", .description = "Starting folder for new shells, or inherit from where Rex was launched." },
+    .{ .section = .shell, .name = "working_directory", .label = "Working Directory", .description = "Starting folder for new shells, or inherit from where Sagara was launched." },
 
     .{ .section = .toast, .name = "enabled", .label = "Enable Toasts", .description = "Show brief pop-up notifications inside the terminal." },
     .{ .section = .toast, .name = "duration", .label = "Display Duration", .description = "How long a toast remains visible before dismissing." },

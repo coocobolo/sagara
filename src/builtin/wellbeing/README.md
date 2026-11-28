@@ -1,8 +1,8 @@
 # Wellbeing
 
-Digital wellbeing built into Rex: a focus timer (pomodoro), screen time with an optional daily limit, eyesight and movement reminders, an evening wind-down, and a dashboard. Everything stays on the machine; nothing is sent anywhere.
+Digital wellbeing built into Sagara: a focus timer (pomodoro), screen time with an optional daily limit, eyesight and movement reminders, an evening wind-down, and a dashboard. Everything stays on the machine; nothing is sent anywhere.
 
-The module lives in `src/builtin/wellbeing/` and is reached as `rex.builtin.wellbeing`. `App.zig` owns one `Wellbeing` per process and drives it from the main loop. Rex runs **one process per window** (`new_window` starts the executable again), so several windows share one person's state through a file, described under [Shared state](#shared-state-across-windows).
+The module lives in `src/builtin/wellbeing/` and is reached as `sagara.builtin.wellbeing`. `App.zig` owns one `Wellbeing` per process and drives it from the main loop. Sagara runs **one process per window** (`new_window` starts the executable again), so several windows share one person's state through a file, described under [Shared state](#shared-state-across-windows).
 
 ## Features
 
@@ -12,11 +12,11 @@ The module lives in `src/builtin/wellbeing/` and is reached as `rex.builtin.well
 | Screen time | Counts active time (input within `idle_threshold`) in the focused window; per-app time from the pty's foreground process; a daily limit (off by default) that fades to grayscale, locks input or animates. | `[wellbeing.screen_time]`, `[wellbeing.privacy]` |
 | Reminders | Eyesight (20-20-20) and movement reminders on the shared active-time clock. The focused window fires each one once. Optional input lock and animation. | `[wellbeing.eyesight]`, `[wellbeing.movement]` |
 | Wind-down | An evening window (local time) that warms the screen colors and can mute the bell. Off by default. | `[wellbeing.winddown]` |
-| Dashboard | Overlay with overview, pomodoro and activity tabs; `rex wellbeing` opens it in its own window (`src/tool/dashboard.zig`), `rex wellbeing print` prints a text card. | `[wellbeing]` |
+| Dashboard | Overlay with overview, pomodoro and activity tabs; `sagara wellbeing` opens it in its own window (`src/tool/dashboard.zig`), `sagara wellbeing print` prints a text card. | `[wellbeing]` |
 
 `[wellbeing] enabled = false` turns everything off: `tick` returns neutral results and `sync` does nothing.
 
-Default keys: `ctrl+shift+p` start, pause or resume the focus timer; `ctrl+shift+]` skip the phase; `ctrl+shift+backspace` reset; `ctrl+shift+a` switch `on_phase_end` until the next reload; `ctrl+shift+w` dashboard; `ctrl+shift+d` dismiss an alert. `wellbeing_clear` has no default key. From a shell: `rex wellbeing` opens the window, `rex wellbeing print` prints the card, `rex wellbeing clear` purges the history.
+Default keys: `ctrl+shift+p` start, pause or resume the focus timer; `ctrl+shift+]` skip the phase; `ctrl+shift+backspace` reset; `ctrl+shift+a` switch `on_phase_end` until the next reload; `ctrl+shift+w` dashboard; `ctrl+shift+d` dismiss an alert. `wellbeing_clear` has no default key. From a shell: `sagara wellbeing` opens the window, `sagara wellbeing print` prints the card, `sagara wellbeing clear` purges the history.
 
 ## Files
 
@@ -29,8 +29,8 @@ Default keys: `ctrl+shift+p` start, pause or resume the focus timer; `ctrl+shift
 | `tracker.zig` | Screen time, idle detection, foreground-app sampling (`tcgetpgrp`, `/proc/<pgrp>/comm`), the daily limit. |
 | `reminders.zig` | Reminder engines and the `Alert` type. Due points live in the state file. |
 | `winddown.zig` | The wind-down window and its color tint. |
-| `localtime.zig` | UTC to local seconds via `localtime_r`, with a `tzset` once per minute so zone changes apply while Rex runs. |
-| `dashboard.zig` | The text card (`rex wellbeing print`, copy to clipboard). |
+| `localtime.zig` | UTC to local seconds via `localtime_r`, with a `tzset` once per minute so zone changes apply while Sagara runs. |
+| `dashboard.zig` | The text card (`sagara wellbeing print`, copy to clipboard). |
 | `wellbeing_test.zig` | All tests of the module. |
 
 ## Each frame
@@ -49,7 +49,7 @@ Two clocks are in play: `dt_ms` from the monotonic clock drives screen time, and
 
 ### Files
 
-All in the state directory (`privacy.state_dir`, default `$XDG_STATE_HOME/rex`), named after `privacy.state_filename` (default `wellbeing.bin`):
+All in the state directory (`privacy.state_dir`, default `$XDG_STATE_HOME/sagara`), named after `privacy.state_filename` (default `wellbeing.bin`):
 
 | File | Purpose |
 | --- | --- |
@@ -150,7 +150,7 @@ Check every change against these:
 ## Ownership and lifetimes
 
 - `App` owns the `Wellbeing` value for the life of the process.
-- The presence lock (`Wellbeing.presence`) is held from `open` to `close`; `App` merges before `close`. `presence == null` marks a standalone `Wellbeing` that never joined the shared state (tests, `rex wellbeing print`): it records timer statistics at once, since no other writer can race it.
+- The presence lock (`Wellbeing.presence`) is held from `open` to `close`; `App` merges before `close`. `presence == null` marks a standalone `Wellbeing` that never joined the shared state (tests, `sagara wellbeing print`): it records timer statistics at once, since no other writer can race it.
 - Strings in `Wellbeing.option` (prompts, display icons) are borrowed from `App.config_arena`. On reload `App` frees the old arena, takes the new one and calls `applyOption` with the new options; nothing reads the options in between.
 - Lock and data files are opened per operation and closed before it returns, except the presence file.
 
@@ -158,7 +158,7 @@ Check every change against these:
 
 `open`, `sync` and `purgeHistory` return explicit error sets (`OpenError`, `SyncError`). `App` handles them like this:
 
-- `open` failure: logged as a warning; Rex starts with empty data, and if the presence lock was taken, the first merge replaces an unreadable file.
+- `open` failure: logged as a warning; Sagara starts with empty data, and if the presence lock was taken, the first merge replaces an unreadable file.
 - `sync` failure: `App.syncWellbeing` logs and shows a toast when a failure starts or its error changes, not on every retry, and reports the recovery.
 - `purgeHistory` failure: a toast, and "Wellbeing history cleared." only on success.
 - Exit save failure: logged only, since the window is closing.

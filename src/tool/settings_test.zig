@@ -1631,7 +1631,7 @@ test "settings: slider pointer math uses the laid-out ring width" {
         .io = testing.io,
         .config = &cfg,
         .state_dir = "/tmp",
-        .config_path = "/tmp/rex.conf",
+        .config_path = "/tmp/sagara.conf",
         .home_dir = "/tmp",
         .wake_loop = struct {
             fn wake() void {}

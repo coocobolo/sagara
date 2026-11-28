@@ -137,7 +137,7 @@ test "input view: node budget, layout, focus, selection, and invalid/disabled st
 
 test "input view: long focused text scrolls horizontally to keep caret visible" {
     const theme = Theme.dark;
-    const long_path = "/home/user/.config/rex/ascii/orbital-crystal-animation.txt";
+    const long_path = "/home/user/.config/sagara/ascii/orbital-crystal-animation.txt";
     var nodes: [64]Node = undefined;
     var lines: [64]Line = undefined;
 
@@ -271,7 +271,7 @@ test "input state: pointer offsetAtX, setCursor, and double-click word drag" {
 
 test "input view: textOriginX tracks unfocused, caret-at-0, centered, and scrolled text" {
     const theme = Theme.dark;
-    const long_path = "/home/user/.config/rex/ascii/orbital-crystal-animation.txt";
+    const long_path = "/home/user/.config/sagara/ascii/orbital-crystal-animation.txt";
     var nodes: [64]Node = undefined;
     var lines: [64]Line = undefined;
 
