@@ -1,4 +1,4 @@
-//! GLFW implementation of the Rex platform interface. The only GLFW calls
+//! GLFW implementation of the Sagara platform interface. The only GLFW calls
 //! and types in this stage live in `src/platform/glfw/` (ADR 0011).
 
 const std = @import("std");
@@ -130,7 +130,7 @@ pub fn init(choice: Choice) error{ PlatformUnsupported, GlfwInitFailed }!void {
     _ = c.glfwSetErrorCallback(glfwErrorCallback);
     const wanted = choice.system.toGlfw();
     if (c.glfwPlatformSupported(wanted) == 0) {
-        log.err("platform {f} is not built into this Rex binary", .{choice});
+        log.err("platform {f} is not built into this Sagara binary", .{choice});
         return error.PlatformUnsupported;
     }
 

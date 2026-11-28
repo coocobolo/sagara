@@ -1,4 +1,4 @@
-//! Native X11 implementation of the Rex platform interface. Xlib and EGL are
+//! Native X11 implementation of the Sagara platform interface. Xlib and EGL are
 //! loaded at runtime; this backend owns the connection, GL contexts, window
 //! state and the event pump.
 
@@ -186,7 +186,7 @@ pub fn init(choice: Choice) error{ WaylandUnavailable, XlibUnavailable, EglUnava
     state.clipboard_atom = x11_lib.XInternAtom(display, "CLIPBOARD", 0);
     state.utf8_atom = x11_lib.XInternAtom(display, "UTF8_STRING", 0);
     state.targets_atom = x11_lib.XInternAtom(display, "TARGETS", 0);
-    state.reply_atom = x11_lib.XInternAtom(display, "REX_SELECTION", 0);
+    state.reply_atom = x11_lib.XInternAtom(display, "SAGARA_SELECTION", 0);
     state.phase = .ready;
     log.info("platform: x11", .{});
 }

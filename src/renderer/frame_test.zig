@@ -75,7 +75,7 @@ test "decorationInstance: links force an underline and use the link color" {
     const sgr = Frame.decorationInstance(&option, linked, .{ 9, 9, 9 }, true, option.link.underline, text, 255, 0, 0, 1).?;
     try testing.expectEqual([4]u8{ 9, 9, 9, 255 }, sgr.underline);
 
-    // The configured style applies only to the underline Rex adds.
+    // The configured style applies only to the underline Sagara adds.
     const styled: Decoration.Option = .{ .link = .{ .style = .curly } };
     try testing.expectEqual(.curly, Frame.decorationInstance(&styled, linked, null, true, styled.link.underline, text, 255, 0, 0, 1).?.flags.underline);
     const sgr_linked = decorated(.{ .underline = .double });
@@ -108,7 +108,7 @@ test "decorationInstance: hover-only underlines skip other links but keep SGR" {
     try testing.expectEqual(.double, sgr.flags.underline);
 }
 
-test "decorationInstance: link color only colors the underline Rex adds" {
+test "decorationInstance: link color only colors the underline Sagara adds" {
     var option: Decoration.Option = .{
         .link = .{ .underline = .never, .color = .{ 4, 5, 6 } },
         .color = .{ .underline = .{ 1, 2, 3 } },

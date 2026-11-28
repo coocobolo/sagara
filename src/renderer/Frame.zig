@@ -104,7 +104,7 @@ pub fn decorationInstance(
 
     const alpha: u8 = if (option.dim) foreground_alpha else 255;
     const color = option.color;
-    // Link color belongs to the underline Rex adds, not to an SGR underline
+    // Link color belongs to the underline Sagara adds, not to an SGR underline
     // that the cell already had.
     const link_color = if (added_link_underline) option.link.color else null;
     return .{

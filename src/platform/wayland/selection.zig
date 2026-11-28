@@ -32,7 +32,7 @@ pub const OfferMime = packed struct(u8) {
         return null;
     }
 
-    /// Records a MIME type only when Rex accepts it.
+    /// Records a MIME type only when Sagara accepts it.
     pub fn record(self: *OfferMime, mime: []const u8) void {
         if (std.mem.eql(u8, mime, mime_utf8) or std.mem.eql(u8, mime, "UTF8_STRING")) {
             self.utf8 = true;

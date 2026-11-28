@@ -32,11 +32,11 @@ pub const Interfaces = extern struct {
     cursor_shape_device: *const wl.Interface,
 };
 
-extern fn rex_wayland_interfaces() *const Interfaces;
+extern fn sagara_wayland_interfaces() *const Interfaces;
 
 /// Returns the static table of vendored Wayland protocol interfaces.
 pub fn interfaces() *const Interfaces {
-    return rex_wayland_interfaces();
+    return sagara_wayland_interfaces();
 }
 
 /// Core wl_display requests.

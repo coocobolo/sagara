@@ -521,7 +521,7 @@ fn render(scene: Scene, variant: Theme.Variant, background: Color, scale: f32, k
     }
     if (scene == .toasts) result.toasts.option.layout = .expanded;
     const pushes = [_]toast_stack.Push{
-        .{ .title = "Couldn\u{2019}t save wellbeing data", .description = "AccessDenied in /home/user/.local/state/rex/wellbeing", .kind = .err, .duration_ms = 5000 },
+        .{ .title = "Couldn\u{2019}t save wellbeing data", .description = "AccessDenied in /home/user/.local/state/sagara/wellbeing", .kind = .err, .duration_ms = 5000 },
         .{ .title = "Configuration reloaded", .kind = .success, .duration_ms = 5000 },
         .{ .title = "Font: 14 (18 px at 125%, cell 11x22)", .duration_ms = 5000 },
     };

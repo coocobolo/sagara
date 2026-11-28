@@ -1,4 +1,4 @@
-//! Native Wayland implementation of the Rex platform interface. Wayland,
+//! Native Wayland implementation of the Sagara platform interface. Wayland,
 //! wayland-egl, EGL and xkbcommon are loaded at runtime; this backend owns the
 //! display connection, GL contexts, pinned window slots and the event pump.
 
@@ -678,7 +678,7 @@ pub fn windowRequestAttention(window: Window) void {
     ) orelse return;
     _ = wl_lib.wl_proxy_add_listener(token, @ptrCast(@constCast(&activation_token_listener)), win);
     const ver = wl_lib.wl_proxy_get_version(token);
-    const app_id: [:0]const u8 = "rex";
+    const app_id: [:0]const u8 = "sagara";
     _ = wl_lib.wl_proxy_marshal_flags(token, proto.xdg_activation_token.set_app_id, null, ver, 0, app_id.ptr);
     _ = wl_lib.wl_proxy_marshal_flags(token, proto.xdg_activation_token.set_surface, null, ver, 0, surf);
     if (state.seat) |s| {

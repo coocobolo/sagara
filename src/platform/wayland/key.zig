@@ -1,5 +1,5 @@
 //! Translates xkbcommon keysyms, Linux mouse button codes, Wayland fixed-point
-//! coordinates and pointer shapes into Rex's native-free input types.
+//! coordinates and pointer shapes into Sagara's native-free input types.
 
 const c_xkb = @import("xkbcommon");
 const Key = @import("../../input/key.zig").Key;
@@ -12,7 +12,7 @@ pub const btn_left: u32 = 0x110;
 pub const btn_right: u32 = 0x111;
 pub const btn_middle: u32 = 0x112;
 
-/// Maps an xkbcommon keysym to a Rex `Key` on the US layout.
+/// Maps an xkbcommon keysym to a Sagara `Key` on the US layout.
 pub fn fromKeysym(sym: c_xkb.xkb_keysym_t) ?Key {
     return switch (sym) {
         c_xkb.XKB_KEY_Escape => .escape,
@@ -76,7 +76,7 @@ pub fn fromKeysym(sym: c_xkb.xkb_keysym_t) ?Key {
     };
 }
 
-/// Maps a Linux evdev button code to Rex's `MouseButton`.
+/// Maps a Linux evdev button code to Sagara's `MouseButton`.
 pub fn mouseButton(code: u32) ?events.MouseButton {
     return switch (code) {
         btn_left => .left,
@@ -86,7 +86,7 @@ pub fn mouseButton(code: u32) ?events.MouseButton {
     };
 }
 
-/// Maps Rex's `PointerShape` to a `wp_cursor_shape_device_v1` shape enum value.
+/// Maps Sagara's `PointerShape` to a `wp_cursor_shape_device_v1` shape enum value.
 pub fn cursorShape(shape: Window.PointerShape) u32 {
     return switch (shape) {
         .arrow => proto.cursor_shape_device.shape_default,
@@ -108,13 +108,13 @@ pub fn pointerPixelPos(raw: i32, scale: f32) f64 {
     return fixedToF64(raw) * s;
 }
 
-/// Converts a Wayland vertical axis delta (positive down) to Rex scroll `dy`
+/// Converts a Wayland vertical axis delta (positive down) to Sagara scroll `dy`
 /// (positive up, matching GLFW and X11).
 pub fn verticalScroll(wl_pixels: f64) f64 {
     return -wl_pixels / 10.0;
 }
 
-/// Converts a Wayland horizontal axis delta (positive right) to Rex scroll `dx`.
+/// Converts a Wayland horizontal axis delta (positive right) to Sagara scroll `dx`.
 pub fn horizontalScroll(wl_pixels: f64) f64 {
     return wl_pixels / 10.0;
 }

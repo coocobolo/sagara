@@ -116,7 +116,7 @@ pub fn init(self: *WaylandWindow, option: InitOption) Error!void {
     _ = wl_lib.wl_proxy_add_listener(toplevel, @ptrCast(@constCast(&xdg_toplevel_listener)), self);
 
     self.setTitle(option.title);
-    const app_id: [:0]const u8 = "rex";
+    const app_id: [:0]const u8 = "sagara";
     _ = wl_lib.wl_proxy_marshal_flags(
         toplevel,
         proto.xdg_toplevel.set_app_id,

@@ -1,4 +1,4 @@
-//! Translates GLFW key codes and modifier bits into Rex's `Key` and
+//! Translates GLFW key codes and modifier bits into Sagara's `Key` and
 //! `Modifiers`, and back for key-state queries. The only place outside the
 //! window code that names GLFW's key constants (ADR 0001, ADR 0007, ADR 0011).
 
@@ -17,7 +17,7 @@ pub fn modifiers(mods: c_int) Modifiers {
     };
 }
 
-/// The key for a GLFW key code, or null for one Rex has no name for.
+/// The key for a GLFW key code, or null for one Sagara has no name for.
 pub fn key(code: c_int) ?Key {
     return switch (code) {
         c.GLFW_KEY_ESCAPE => .escape,
@@ -123,7 +123,7 @@ pub fn key(code: c_int) ?Key {
     };
 }
 
-/// The GLFW code for a Rex key, or null if this backend has no such code.
+/// The GLFW code for a Sagara key, or null if this backend has no such code.
 /// Built from the forward map so the two cannot drift.
 const reverse = blk: {
     @setEvalBranchQuota(100_000);
@@ -135,7 +135,7 @@ const reverse = blk: {
     break :blk table;
 };
 
-/// The GLFW key code for a Rex key, or null when there is none.
+/// The GLFW key code for a Sagara key, or null when there is none.
 pub fn toGlfw(k: Key) ?c_int {
     return reverse[@intFromEnum(k)];
 }

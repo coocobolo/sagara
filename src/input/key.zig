@@ -1,4 +1,4 @@
-//! Rex's own keys and modifiers, as key bindings, the UI and the key
+//! Sagara's own keys and modifiers, as key bindings, the UI and the key
 //! encoder name them. No platform type appears here: the platform layer
 //! translates its key codes into these (ADR 0001, ADR 0007).
 

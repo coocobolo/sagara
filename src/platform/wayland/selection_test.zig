@@ -36,7 +36,7 @@ test "Wayland selection: clipboard, primary, bell and attention on a compositor"
     const win = try backend.createWindow(.{
         .width = 200,
         .height = 120,
-        .title = "rex-selection-test",
+        .title = "sagara-selection-test",
     });
     defer backend.destroyWindow(win);
 

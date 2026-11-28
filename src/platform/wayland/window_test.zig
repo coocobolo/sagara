@@ -37,7 +37,7 @@ test "Wayland window lifecycle: create, title, size, wakeup, poll, destroy" {
     const win = try backend.createWindow(.{
         .width = 320,
         .height = 240,
-        .title = "rex-wayland-test",
+        .title = "sagara-wayland-test",
     });
     defer backend.destroyWindow(win);
 
@@ -45,7 +45,7 @@ test "Wayland window lifecycle: create, title, size, wakeup, poll, destroy" {
     backend.windowSetContext(win, &ctx_val);
     try testing.expectEqual(@as(?*anyopaque, &ctx_val), backend.windowGetContext(win));
 
-    backend.windowSetTitle(win, "rex-wayland-renamed");
+    backend.windowSetTitle(win, "sagara-wayland-renamed");
     backend.windowSetMinimumSize(win, .{ .width = 100, .height = 80 });
     try testing.expect(!backend.windowShouldClose(win));
     backend.windowSetShouldClose(win, true);

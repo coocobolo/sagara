@@ -100,7 +100,7 @@ pub fn init(self: *X11Window, option: InitOption) error{ WindowCreatedFailed, Su
 fn setWindowProperties(lib: *const xlib.Xlib, display: *x.Display, handle: x.Window, title: [:0]const u8) void {
     const pid: c_long = @intCast(std.c.getpid());
     _ = lib.XChangeProperty(display, handle, lib.XInternAtom(display, "_NET_WM_PID", 0), x.XA_CARDINAL, 32, x.PropModeReplace, @ptrCast(&pid), 1);
-    const class = "rex\x00Rex\x00";
+    const class = "sagara\x00Rex\x00";
     _ = lib.XChangeProperty(display, handle, lib.XInternAtom(display, "WM_CLASS", 0), x.XA_STRING, 8, x.PropModeReplace, class.ptr, class.len);
     _ = lib.XChangeProperty(display, handle, lib.XInternAtom(display, "_NET_WM_NAME", 0), backend.state.utf8_atom, 8, x.PropModeReplace, @ptrCast(title.ptr), @intCast(title.len));
 }

@@ -1,4 +1,4 @@
-//! Translates X11 key events into Rex's GLFW-free key types. Key positions
+//! Translates X11 key events into Sagara's GLFW-free key types. Key positions
 //! follow the US layout, matching `input.Key`.
 
 const x = @import("x11");
@@ -15,7 +15,7 @@ pub fn modifiers(state: c_uint) Modifiers {
     };
 }
 
-/// Maps a keysym to a Rex key by physical name. Text comes separately via
+/// Maps a keysym to a Sagara key by physical name. Text comes separately via
 /// XLookupString, so only named keys matter here.
 pub fn fromKeysym(sym: x.KeySym) ?Key {
     return switch (sym) {
@@ -80,7 +80,7 @@ pub fn fromKeysym(sym: x.KeySym) ?Key {
     };
 }
 
-/// Reverse map for `isKeyDown`: the keysym of a Rex key on the US layout.
+/// Reverse map for `isKeyDown`: the keysym of a Sagara key on the US layout.
 pub fn toKeysym(k: Key) ?x.KeySym {
     return switch (k) {
         .escape => x.XK_Escape,

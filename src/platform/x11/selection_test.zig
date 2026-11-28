@@ -26,7 +26,7 @@ test "X11 selection: reading a selection we own returns its text" {
     backend.state.clipboard_atom = lib.XInternAtom(display, "CLIPBOARD", 0);
     backend.state.utf8_atom = lib.XInternAtom(display, "UTF8_STRING", 0);
     backend.state.targets_atom = lib.XInternAtom(display, "TARGETS", 0);
-    backend.state.reply_atom = lib.XInternAtom(display, "REX_SELECTION_TEST", 0);
+    backend.state.reply_atom = lib.XInternAtom(display, "SAGARA_SELECTION_TEST", 0);
     defer backend.state = .{};
 
     const root = lib.XDefaultRootWindow(display);

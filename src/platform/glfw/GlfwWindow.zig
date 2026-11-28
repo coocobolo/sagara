@@ -1,4 +1,4 @@
-//! A GLFW window behind the opaque Rex handle. All GLFW types stay in this
+//! A GLFW window behind the opaque Sagara handle. All GLFW types stay in this
 //! file and its siblings under `src/platform/glfw/`.
 
 const std = @import("std");
@@ -13,7 +13,7 @@ const GlfwWindow = @This();
 
 const log = std.log.scoped(.platform);
 
-/// The two Xlib functions the bell needs. Rex does not link libX11; GLFW
+/// The two Xlib functions the bell needs. Sagara does not link libX11; GLFW
 /// loads it at runtime, so opening it again only takes another reference.
 pub const Xlib = struct {
     /// The opaque X display type used by Xlib.
@@ -77,9 +77,9 @@ pub fn init(self: *GlfwWindow, option: InitOption, loader: gl.GLADloadproc) erro
     c.glfwWindowHint(c.GLFW_FOCUSED, c.GLFW_TRUE);
     c.glfwWindowHint(c.GLFW_TRANSPARENT_FRAMEBUFFER, c.GLFW_TRUE);
     c.glfwWindowHint(c.GLFW_SCALE_TO_MONITOR, c.GLFW_TRUE);
-    c.glfwWindowHintString(c.GLFW_WAYLAND_APP_ID, "rex");
-    c.glfwWindowHintString(c.GLFW_X11_CLASS_NAME, "rex");
-    c.glfwWindowHintString(c.GLFW_X11_INSTANCE_NAME, "rex");
+    c.glfwWindowHintString(c.GLFW_WAYLAND_APP_ID, "sagara");
+    c.glfwWindowHintString(c.GLFW_X11_CLASS_NAME, "sagara");
+    c.glfwWindowHintString(c.GLFW_X11_INSTANCE_NAME, "sagara");
 
     const handle = c.glfwCreateWindow(
         @intCast(option.width),

@@ -1,4 +1,4 @@
-//! The GLAD-loaded OpenGL types, constants and functions rex uses.
+//! The GLAD-loaded OpenGL types, constants and functions sagara uses.
 //! Export only what is used; add more here as the renderer needs them.
 
 const std = @import("std");

@@ -1,4 +1,4 @@
-//! Translates X11 events into Rex platform events. Called from the event
+//! Translates X11 events into Sagara platform events. Called from the event
 //! pump on the main thread; never blocks.
 
 const std = @import("std");

@@ -147,7 +147,7 @@ pub const Option = struct {
 
     /// All link-specific decoration policy from `[hyperlink]` (ADR 0012, 0013).
     pub const Link = struct {
-        /// When Rex adds an underline to a link without SGR 4. An explicit
+        /// When Sagara adds an underline to a link without SGR 4. An explicit
         /// SGR underline is always drawn, whatever this is.
         underline: hyperlink.UnderlineVisibility = .always,
         /// Style of that underline; explicit SGR underlines keep their own.
