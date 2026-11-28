@@ -42,8 +42,8 @@ const log = std.log.scoped(.kit_overlay);
 /// combination of simultaneously visible surfaces (alert banner + toast stack +
 /// wellbeing widget, or modal dialog / lock screen).
 const base_node_capacity = @max(@max(kit_alert.node_max + toast.node_max + kit_widget.node_max + tooltip.nodes(1), alert_dialog.node_max), kit_lock.node_max);
-/// Transparent layer, card, preview text, and one popup item row.
-const link_menu_node_max = 5;
+/// Transparent layer, card, and one popup item row with its label.
+const link_menu_node_max = 4;
 const node_capacity = @max(base_node_capacity, link_menu_node_max);
 
 /// Fixed maxima for the configurable URI tooltip layout. Config values are
@@ -743,9 +743,9 @@ const link_menu_layer_id = Tree.Id.of("link_menu_layer");
 const link_menu_card_id = Tree.Id.of("link_menu_card");
 const link_menu_copy_id = Tree.Id.of("link_menu_copy");
 
-/// The link context menu: a transparent layer, a card at the pointer, a
-/// read-only target preview, and the copy action. The layer and card take
-/// pointer hits while the menu is open.
+/// The link context menu: a transparent layer, a card at the pointer and the
+/// copy action. The target stays in the hover tooltip; the menu does not
+/// repeat it. The layer and card take pointer hits while the menu is open.
 fn viewLinkMenu(self: *KitOverlay, theme: *const Theme) !void {
     const menu = &self.link_menu;
     _ = try self.tree.leaf(.{ .id = link_menu_layer_id, .width = .fill, .height = .fill });
@@ -758,9 +758,6 @@ fn viewLinkMenu(self: *KitOverlay, theme: *const Theme) !void {
         .radius = Theme.radius_md,
     });
     try self.tree.anchorAt(card, menu.x, menu.y);
-    const uri = menu.uri[0..menu.len];
-    const preview = self.linkHintText(uri, .head_tail, .{});
-    _ = try self.tree.text(preview, .{ .color = theme.foreground, .style = .xs });
     _ = try popup.item(&self.tree, theme, .{ .id = link_menu_copy_id, .label = "Copy link address" });
     self.tree.close(card);
 }

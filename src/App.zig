@@ -2503,6 +2503,26 @@ fn copySelectionToClipboard(self: *App) void {
     self.window.setClipboard(buf[0..len :0]);
 }
 
+/// Opens the link menu for the cell under the pointer. Returns false when the
+/// cell has no link or the URI cannot be resolved.
+fn openLinkMenuAt(self: *App, frame: *const FrameType, row: u16, col: u16, x: f32, y: f32) bool {
+    const link_id = frame.styleOf(frame.cellAt(row, col)).linkId();
+    var uri_buf: [UrlTable.max_len]u8 = undefined;
+    var maybe_uri: ?[]const u8 = frame.hyperlink(link_id);
+    if (maybe_uri == null) {
+        const n = self.driver.copyLink(link_id, &uri_buf);
+        if (n > 0) maybe_uri = uri_buf[0..n];
+    }
+    if (maybe_uri) |uri| {
+        if (self.kit_overlay) |overlay| {
+            overlay.openLinkMenu(uri, x, y);
+            self.applyEffects(.of(.redraw));
+            return true;
+        }
+    }
+    return false;
+}
+
 /// Copies a pty-controlled URI to the host clipboard. Control bytes are
 /// replaced so the pasted text cannot contain terminal commands; the URI is
 /// never copied on hover, only from the menu's explicit action.
@@ -2610,30 +2630,23 @@ fn onMouseButton(self: *App, event: PlatformMouseButtonEvent) void {
     const modal_active = self.hasModalOverlay();
 
     if (event.button == .right) {
-        if (self.kit_overlay) |overlay| {
-            if (overlay.linkMenuOpen()) {
-                switch (overlay.press(self.pointer.x / self.content_scale, self.pointer.y / self.content_scale)) {
-                    .changed => self.applyEffects(.of(.redraw)),
-                    else => {},
-                }
-                return;
-            }
-        }
-        if (press and !modal_active) {
-            const link_id = frame.styleOf(frame.cellAt(row, col)).linkId();
-            var uri_buf: [UrlTable.max_len]u8 = undefined;
-            var maybe_uri: ?[]const u8 = frame.hyperlink(link_id);
-            if (maybe_uri == null) {
-                const n = self.driver.copyLink(link_id, &uri_buf);
-                if (n > 0) maybe_uri = uri_buf[0..n];
-            }
-            if (maybe_uri) |uri| {
-                if (self.kit_overlay) |overlay| {
-                    overlay.openLinkMenu(uri, self.pointer.x / self.content_scale, self.pointer.y / self.content_scale);
-                    self.applyEffects(.of(.redraw));
+        if (press) {
+            if (self.kit_overlay) |overlay| {
+                if (overlay.linkMenuOpen()) {
+                    switch (overlay.press(self.pointer.x / self.content_scale, self.pointer.y / self.content_scale)) {
+                        .changed => self.applyEffects(.of(.redraw)),
+                        else => {},
+                    }
                     return;
                 }
             }
+            if (!modal_active and
+                self.openLinkMenuAt(frame, row, col, self.pointer.x / self.content_scale, self.pointer.y / self.content_scale))
+            {
+                return;
+            }
+        } else if (self.kit_overlay != null and self.kit_overlay.?.linkMenuOpen()) {
+            return;
         }
     }
 
@@ -2659,6 +2672,11 @@ fn onMouseButton(self: *App, event: PlatformMouseButtonEvent) void {
                         return;
                     },
                 }
+            }
+            if (!event.mods.ctrl and !event.mods.shift and !event.mods.alt and !event.mods.super and
+                self.openLinkMenuAt(frame, row, col, self.pointer.x / self.content_scale, self.pointer.y / self.content_scale))
+            {
+                return;
             }
             if (modal_active) return;
             if (scrollback_used > 0 and self.handleScrollbarClick()) return;
