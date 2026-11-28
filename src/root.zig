@@ -39,6 +39,7 @@ test {
     _ = @import("config/root.zig");
     _ = @import("flag_set.zig");
     _ = @import("dimension_test.zig");
+    _ = @import("hyperlink_test.zig");
     _ = @import("saturate_test.zig");
     _ = @import("signal_test.zig");
     _ = @import("app_test.zig");

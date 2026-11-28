@@ -2662,9 +2662,9 @@ fn onMouseButton(self: *App, event: PlatformMouseButtonEvent) void {
 
     const is_primary = !frame.is_alternate;
     // log.debug("mouse_reporting={} shift_held={} is_primary={}", .{ mouse_reporting, shift_held, is_primary });
-    // Ctrl+click opens an OSC 8 link; it takes precedence over both selection
-    // and mouse reporting, and must not start a selection drag.
-    const link_id = if (event.mods.ctrl and is_primary) frame.styleOf(frame.cellAt(row, col)).linkId() else 0;
+    // Ctrl+click opens an OSC 8 link in either screen buffer; it takes
+    // precedence over mouse reporting and never starts a selection drag.
+    const link_id = sagara.hyperlink.clickLinkId(frame, row, col, event.mods.ctrl);
     const has_link = link_id != 0 and frame.hyperlink(link_id) != null;
     if (press and event.button == .left and has_link) {
         self.pointer.pending_link = .{ .row = row, .col = col, .id = link_id };

@@ -7,6 +7,13 @@ const builtin = @import("builtin");
 
 const Hyperlink = @import("config/hyperlink.zig").Hyperlink;
 
+/// The link ID under `(row, col)` when Ctrl is held, or 0 otherwise. Works in
+/// both screen buffers; selection and mouse reporting decide separately.
+pub fn clickLinkId(frame: anytype, row: usize, col: usize, ctrl: bool) u16 {
+    if (!ctrl) return 0;
+    return frame.styleOf(frame.cellAt(row, col)).linkId();
+}
+
 /// The command that would open `uri`, or null when the link must be ignored.
 /// Scheme names compare case-insensitively; the rest of the URI keeps its case
 /// because file paths are case-sensitive.
