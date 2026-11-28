@@ -65,7 +65,8 @@ fn run(src: *Source) !void {
     len = scheme.len;
     uri_buf[len] = ':';
     len += 1;
-    const path = src.chunk("uri", uri_buf[len..]);
+    var path_buf: [harness.max_input]u8 = undefined;
+    const path = src.chunk("uri", &path_buf);
     @memcpy(uri_buf[len..][0..path.len], path);
     len += path.len;
     const uri = uri_buf[0..len];
@@ -110,7 +111,9 @@ const seeds = [_][]const u8{
     "https://\xff\xfe\x1b\\",
 };
 
-const regressions = [_][]const u8{};
+const regressions = [_][]const u8{
+    @embedFile("testdata/hyperlink/crash-41aa23b69861a042.bin"),
+};
 
 test "fuzz hyperlink" {
     try harness.fuzz(run, &seeds, &regressions);
