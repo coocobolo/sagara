@@ -492,6 +492,12 @@ pub fn openLinkMenu(self: *KitOverlay, uri: []const u8, x: f32, y: f32) void {
     self.link_menu.show(uri, x, y);
 }
 
+/// The URI held by the menu, valid until the next frame is built. Read before
+/// acting on a menu release, which closes it.
+pub fn linkMenuUri(self: *const KitOverlay) []const u8 {
+    return self.link_menu.uri[0..self.link_menu.len];
+}
+
 /// The left button went down at `x`, `y` in logical pixels. Buttons only look
 /// pressed from here on; `release` is what takes them.
 pub fn press(self: *KitOverlay, x: f32, y: f32) Press {

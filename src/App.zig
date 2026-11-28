@@ -42,6 +42,7 @@ const PlatformMouseButton = @import("platform/Event.zig").MouseButton;
 const PlatformMouseButtonEvent = @import("platform/Event.zig").MouseButtonEvent;
 
 const Framebuffer = @import("dimension.zig").Framebuffer;
+const UrlTable = @import("term/UrlTable.zig");
 
 const Freetype = sagara.FreeType;
 const Rasterizer = sagara.FreeType.Rasterizer;
@@ -866,6 +867,7 @@ fn renderFrame(self: *App) !bool {
 
     var link_hint: ?KitOverlay.LinkHint = null;
     if (self.linkHintEnabled() and !self.hasModalOverlay() and
+        (if (self.kit_overlay) |overlay| !overlay.linkMenuOpen() else true) and
         !self.pointer.scrollbar_dragging and !self.renderer.scrollbar.hover and !ascii_ready)
     {
         if (hovered_link != 0) if (current_frame.hyperlink(hovered_link)) |uri| {
@@ -2501,6 +2503,18 @@ fn copySelectionToClipboard(self: *App) void {
     self.window.setClipboard(buf[0..len :0]);
 }
 
+/// Copies a pty-controlled URI to the host clipboard. Control bytes are
+/// replaced so the pasted text cannot contain terminal commands; the URI is
+/// never copied on hover, only from the menu's explicit action.
+fn copyLinkToClipboard(self: *App, uri: []const u8) void {
+    if (uri.len == 0 or uri.len > UrlTable.max_len) return;
+    var buf: [UrlTable.max_len + 1]u8 = undefined;
+    for (uri, 0..) |byte, i| buf[i] = if (byte < 0x20 or byte == 0x7f) '?' else byte;
+    buf[uri.len] = 0;
+    self.window.setClipboard(buf[0..uri.len :0]);
+    self.applyEffects(.of(.redraw));
+}
+
 fn handleSelectionPress(self: *App, row: u16, col: u16, mods: input.Modifiers) void {
     const frame = self.driver.getFrame();
     const viewport_offset = @as(i32, @intCast(frame.viewport_offset));
@@ -2595,6 +2609,34 @@ fn onMouseButton(self: *App, event: PlatformMouseButtonEvent) void {
 
     const modal_active = self.hasModalOverlay();
 
+    if (event.button == .right) {
+        if (self.kit_overlay) |overlay| {
+            if (overlay.linkMenuOpen()) {
+                switch (overlay.press(self.pointer.x / self.content_scale, self.pointer.y / self.content_scale)) {
+                    .changed => self.applyEffects(.of(.redraw)),
+                    else => {},
+                }
+                return;
+            }
+        }
+        if (press and !modal_active) {
+            const link_id = frame.styleOf(frame.cellAt(row, col)).linkId();
+            var uri_buf: [UrlTable.max_len]u8 = undefined;
+            var maybe_uri: ?[]const u8 = frame.hyperlink(link_id);
+            if (maybe_uri == null) {
+                const n = self.driver.copyLink(link_id, &uri_buf);
+                if (n > 0) maybe_uri = uri_buf[0..n];
+            }
+            if (maybe_uri) |uri| {
+                if (self.kit_overlay) |overlay| {
+                    overlay.openLinkMenu(uri, self.pointer.x / self.content_scale, self.pointer.y / self.content_scale);
+                    self.applyEffects(.of(.redraw));
+                    return;
+                }
+            }
+        }
+    }
+
     if (event.button == .left) {
         if (press) {
             if (self.kit_overlay) |overlay| {
@@ -2644,6 +2686,9 @@ fn onMouseButton(self: *App, event: PlatformMouseButtonEvent) void {
                             }
                             self.applyEffects(.of(.redraw));
                             self.syncWellbeingKit(false);
+                        },
+                        .link_menu => |action| switch (action) {
+                            .copy => self.copyLinkToClipboard(overlay.linkMenuUri()),
                         },
                     }
                     return;
