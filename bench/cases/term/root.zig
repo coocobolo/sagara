@@ -1,13 +1,15 @@
 //! Term suite: screen-grid operations on the production terminal
 //! geometry.
 //!
-//!   scroll.zig     scrollUp/scrollDown by region (moved from the old
-//!                  standalone src/term/screen_bench.zig)
-//!   zero_row.zig   row-clear strategies (rep stos, vector, memset)
-//!   reflow.zig     Terminal.resize on a near-full ring: zoom steps,
-//!                  window dragging, height-only resizes
-//!   corpus.zig     real PTY captures through Terminal: UTF-8 decoding,
-//!                  parsing and screen work
+//!   scroll.zig         scrollUp/scrollDown by region (moved from the old
+//!                      standalone src/term/screen_bench.zig)
+//!   scroll_stream.zig  64 KiB scrolling payloads through Terminal.feed without
+//!                      kernel PTY ONLCR throttling
+//!   zero_row.zig       row-clear strategies (rep stos, vector, memset)
+//!   reflow.zig         Terminal.resize on a near-full ring: zoom steps,
+//!                      window dragging, height-only resizes
+//!   corpus.zig         real PTY captures through Terminal: UTF-8 decoding,
+//!                      parsing and screen work
 
 const std = @import("std");
 
@@ -19,6 +21,7 @@ const Options = support.Options;
 const Result = support.Result;
 
 pub const scroll = @import("scroll.zig");
+pub const scroll_stream = @import("scroll_stream.zig");
 pub const zero_row = @import("zero_row.zig");
 pub const reflow = @import("reflow.zig");
 pub const corpus = @import("corpus.zig");
@@ -28,6 +31,7 @@ pub const suite = "term";
 
 pub fn run(io: Io, gpa: Allocator, options: Options, results: *std.ArrayList(Result)) !void {
     try scroll.run(io, gpa, options, results);
+    try scroll_stream.run(io, gpa, options, results);
     try zero_row.run(io, gpa, options, results);
     try reflow.run(io, gpa, options, results);
     try corpus.run(io, gpa, options, results);
