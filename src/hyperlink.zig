@@ -7,6 +7,12 @@ const builtin = @import("builtin");
 
 const Hyperlink = @import("config/hyperlink.zig").Hyperlink;
 
+/// Whether the link context menu may be shown. Kept beside the opener policy
+/// so hover, menu and opening all follow the same enable switch.
+pub fn menuEnabled(option: Hyperlink) bool {
+    return option.enabled;
+}
+
 /// The link ID under `(row, col)` when Ctrl is held, or 0 otherwise. Works in
 /// both screen buffers; selection and mouse reporting decide separately.
 pub fn clickLinkId(frame: anytype, row: usize, col: usize, ctrl: bool) u16 {

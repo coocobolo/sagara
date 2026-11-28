@@ -2,7 +2,15 @@ const std = @import("std");
 const testing = std.testing;
 
 const hyperlink = @import("hyperlink.zig");
+const Hyperlink = @import("config/hyperlink.zig").Hyperlink;
 const Terminal = @import("term/term.zig").Terminal(@import("term/test_fixtures.zig").test_option);
+
+test "hyperlink: the menu follows the enabled switch" {
+    var option: Hyperlink = .{};
+    try testing.expect(hyperlink.menuEnabled(option));
+    option.enabled = false;
+    try testing.expect(!hyperlink.menuEnabled(option));
+}
 
 test "hyperlink: Ctrl+click resolves a link in the alternate screen" {
     const gpa = testing.allocator;

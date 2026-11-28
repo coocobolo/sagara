@@ -2506,6 +2506,7 @@ fn copySelectionToClipboard(self: *App) void {
 /// Opens the link menu for the cell under the pointer. Returns false when the
 /// cell has no link or the URI cannot be resolved.
 fn openLinkMenuAt(self: *App, frame: *const FrameType, row: u16, col: u16, x: f32, y: f32) bool {
+    if (!sagara.hyperlink.menuEnabled(self.config.hyperlink)) return false;
     const link_id = frame.styleOf(frame.cellAt(row, col)).linkId();
     var uri_buf: [UrlTable.max_len]u8 = undefined;
     var maybe_uri: ?[]const u8 = frame.hyperlink(link_id);
