@@ -3198,6 +3198,21 @@ test "sgr: empty params = reset" {
     try testing.expectEqualDeep(Attr{}, t.active().cursor.attr);
 }
 
+test "sgr: empty params keeps the OSC 8 link and re-interns the pen" {
+    var t = try Term.init(alloc);
+    defer t.deinit(alloc);
+
+    t.feed("\x1b]8;;https://example.com\x07");
+    const link = t.active().cursor.attr.colors.linkId();
+    try testing.expect(link != 0);
+
+    t.feed("\x1b[m");
+    const s = t.active();
+    try testing.expectEqual(link, s.cursor.attr.colors.linkId());
+    try testing.expect(s.styles.get(s.cursor.attr.id).eql(s.cursor.attr.colors));
+    try testing.expect(s.styles.get(s.cursor.attr.blank_id).eql(.{ .bg = s.cursor.attr.colors.bg }));
+}
+
 test "sgr: 0 explicit reset" {
     var t = try Term.init(alloc);
     defer t.deinit(alloc);

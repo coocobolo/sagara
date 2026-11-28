@@ -116,6 +116,7 @@ const seeds = [_][]const u8{
 
 const regressions = [_][]const u8{
     @embedFile("testdata/hyperlink/crash-41aa23b69861a042.bin"),
+    @embedFile("testdata/hyperlink/crash-a195b07b0122eaec.bin"),
 };
 
 test "fuzz hyperlink" {

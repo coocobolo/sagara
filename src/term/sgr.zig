@@ -35,6 +35,9 @@ pub fn parse(comptime option: Option, term: *Terminal(option), params: []const P
         const link = attr.colors.linkId();
         attr.* = .{};
         attr.colors = attr.colors.withLink(link);
+        // The packed link keeps the colors non-default after the reset, so
+        // the cached IDs have to be refreshed just like in the code path below.
+        term.active().internPen();
         return;
     }
 
