@@ -7,8 +7,9 @@ const Allocator = std.mem.Allocator;
 const posix = std.posix;
 const system = posix.system;
 
-const pty_mod = @import("pty.zig");
-const Pty = pty_mod.Pty;
+const Pty = @import("pty.zig").Pty;
+const SpawnFailure = @import("pty.zig").SpawnFailure;
+const SpawnOption = @import("pty.zig").SpawnOption;
 
 const log = std.log.scoped(.termio_process);
 const is_posix = builtin.os.tag != .windows;
@@ -35,14 +36,14 @@ pub fn spawnShell(
     shell: ShellSpec,
     login_shell: [:0]const u8,
     envp: [*:null]const ?[*:0]const u8,
-    failure: *?pty_mod.SpawnFailure,
+    failure: *?SpawnFailure,
 ) !Pty {
     const argv = try gpa.allocSentinel(?[*:0]const u8, 1 + shell.arguments.len, null);
     defer gpa.free(argv);
     argv[0] = shell.program orelse login_shell;
     for (shell.arguments, argv[1..]) |argument, *slot| slot.* = argument;
 
-    const termio: pty_mod.SpawnOption = .default;
+    const termio: SpawnOption = .default;
     var pty = try Pty.spawn(.{
         .argv = argv.ptr,
         .capture_stdout = termio.capture_stdout,

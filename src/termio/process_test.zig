@@ -3,7 +3,7 @@ const testing = std.testing;
 const posix = std.posix;
 
 const process = @import("process.zig");
-const pty_mod = @import("pty.zig");
+const SpawnFailure = @import("pty.zig").SpawnFailure;
 
 test "process.defaultShell: $SHELL, then the passwd shell, then /bin/sh" {
     try testing.expectEqualStrings("/bin/zsh", process.defaultShell("/bin/zsh", "/bin/bash"));
@@ -19,7 +19,7 @@ test "process.spawnShell: a missing program or directory fails to spawn, the def
     const io = testing.io;
     const envp: [*:null]const ?[*:0]const u8 = &.{null};
 
-    var failure: ?pty_mod.SpawnFailure = null;
+    var failure: ?SpawnFailure = null;
     try testing.expectError(error.SpawnFailed, process.spawnShell(gpa, io, .{ .program = "/nonexistent/sagara-test-shell" }, "/bin/sh", envp, &failure));
     try testing.expectEqual(.execve, failure.?.stage);
     try testing.expectError(error.SpawnFailed, process.spawnShell(gpa, io, .{ .working_directory = "/nonexistent/sagara-test-dir" }, "/bin/sh", envp, &failure));

@@ -12,11 +12,10 @@ const Set = @import("charset.zig").Set;
 const Option = @import("term.zig").Option;
 const CellPosition = @import("term.zig").CellPosition;
 const Palette = @import("Palette.zig").Palette;
-const screen_mod = @import("screen.zig");
-const Screen = screen_mod.Screen;
-const EraseDisplay = screen_mod.EraseDisplay;
-const EraseLine = screen_mod.EraseLine;
-const TabClear = screen_mod.TabClear;
+const Screen = @import("screen.zig").Screen;
+const EraseDisplay = @import("screen.zig").EraseDisplay;
+const EraseLine = @import("screen.zig").EraseLine;
+const TabClear = @import("screen.zig").TabClear;
 const sgr = @import("sgr.zig");
 const Title = @import("Title.zig");
 
