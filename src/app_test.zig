@@ -433,21 +433,21 @@ test "App: hyperlink scheme allowlist is case-insensitive and gates opening" {
     const default_command = if (builtin.os.tag == .macos) "open" else "xdg-open";
 
     const base: Hyperlink = .{};
-    try testing.expectEqualStrings(default_command, App.hyperlinkOpenCommand("https://example.com", base).?);
-    try testing.expect(App.hyperlinkOpenCommand("file:///tmp/a", base) == null);
-    try testing.expect(App.hyperlinkOpenCommand("ftp://example.com", base) == null);
-    try testing.expect(App.hyperlinkOpenCommand("example.com", base) == null);
+    try testing.expectEqualStrings(default_command, sagara.hyperlink.openCommand("https://example.com", base).?);
+    try testing.expect(sagara.hyperlink.openCommand("file:///tmp/a", base) == null);
+    try testing.expect(sagara.hyperlink.openCommand("ftp://example.com", base) == null);
+    try testing.expect(sagara.hyperlink.openCommand("example.com", base) == null);
 
     var with_file = base;
     with_file.schemes.insert(.file);
-    try testing.expectEqualStrings(default_command, App.hyperlinkOpenCommand("FILE:///tmp/a", with_file).?);
-    try testing.expectEqualStrings(default_command, App.hyperlinkOpenCommand("HTTP://example.com", with_file).?);
+    try testing.expectEqualStrings(default_command, sagara.hyperlink.openCommand("FILE:///tmp/a", with_file).?);
+    try testing.expectEqualStrings(default_command, sagara.hyperlink.openCommand("HTTP://example.com", with_file).?);
 
     var disabled = with_file;
     disabled.enabled = false;
-    try testing.expect(App.hyperlinkOpenCommand("http://example.com", disabled) == null);
+    try testing.expect(sagara.hyperlink.openCommand("http://example.com", disabled) == null);
 
     var custom = with_file;
     custom.open_command = "my-opener";
-    try testing.expectEqualStrings("my-opener", App.hyperlinkOpenCommand("http://example.com", custom).?);
+    try testing.expectEqualStrings("my-opener", sagara.hyperlink.openCommand("http://example.com", custom).?);
 }

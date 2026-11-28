@@ -8,6 +8,7 @@ pub const App = @import("App.zig");
 pub const input = @import("input/root.zig");
 pub const platform = @import("platform/root.zig");
 pub const Selection = @import("Selection.zig");
+pub const hyperlink = @import("hyperlink.zig");
 
 pub const color = @import("color/root.zig");
 pub const kit = @import("kit/root.zig");
