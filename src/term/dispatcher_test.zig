@@ -4675,6 +4675,24 @@ test "osc 8: link travels with cells and survives SGR 0 and newline" {
     }
 }
 
+test "osc 8: a maximum-length URI survives the frame snapshot" {
+    var t = try Term.init(alloc);
+    defer t.deinit(alloc);
+    var frame = try Frame.init(alloc);
+    defer frame.deinit(alloc);
+
+    // osc_buf holds the code and two separators before the URI.
+    const uri = "u" ** (1024 - 3);
+    t.feed("\x1b]8;;" ++ uri ++ "\x1b\\A");
+    try testing.expect(t.snapshot(&frame));
+
+    const id = frame.styleOf(frame.cellAt(0, 0)).linkId();
+    try testing.expect(id != 0);
+    const from_frame = frame.hyperlink(id).?;
+    try testing.expectEqual(uri.len, from_frame.len);
+    try testing.expectEqualStrings(uri, from_frame);
+}
+
 test "osc 8: oversized URI is dropped whole and RIS clears the link" {
     var t = try Term.init(alloc);
     defer t.deinit(alloc);
