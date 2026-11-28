@@ -1,4 +1,4 @@
-/* FreeType build configuration for Rex, layered over upstream ftoption.h.
+/* FreeType build configuration for Sagara, layered over upstream ftoption.h.
  * Re-enable any disabled feature by removing its `#undef` line below (and, for
  * WOFF1/compressed fonts, uncommenting `"src/gzip/ftgzip.c"` in build.zig). */
 #include <freetype/config/ftoption.h>

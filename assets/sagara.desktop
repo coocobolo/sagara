@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
 Version=1.5
-Name=rex
+Name=sagara
 GenericName=Utility
-Exec=rex
-Icon=rex
+Exec=sagara
+Icon=sagara
 Terminal=false
 Categories=System;TerminalEmulator;
-Keywords=t;trex;terminal;term;t-rex;
+Keywords=sagara;terminal;term;

@@ -37,7 +37,7 @@ const Applied = struct {
         applied.result = try Sema.apply(gpa, &applied.tree, &applied.config, .{
             .defaults = &defaults,
             .arena = applied.arena.allocator(),
-            .dir = "/etc/rex",
+            .dir = "/etc/sagara",
             .home = "/home/user",
         });
         return applied;
@@ -325,7 +325,7 @@ test "apply: shell program, arguments and working directory" {
         \\argument = --login
         \\argument = "none"
         \\argument = 'a b'
-        \\working_directory = projects/rex
+        \\working_directory = projects/sagara
     );
     defer a.deinit();
     try a.expectErrors(&.{});
@@ -335,7 +335,7 @@ test "apply: shell program, arguments and working directory" {
     try std.testing.expectEqualStrings("--login", shell.arguments[0]);
     try std.testing.expectEqualStrings("none", shell.arguments[1]);
     try std.testing.expectEqualStrings("a b", shell.arguments[2]);
-    try std.testing.expectEqualStrings("/etc/rex/projects/rex", shell.working_directory.?);
+    try std.testing.expectEqualStrings("/etc/sagara/projects/sagara", shell.working_directory.?);
 }
 
 test "apply: shell program must be absolute; keywords reset" {
@@ -391,7 +391,7 @@ test "apply: a later file's env replaces variables by name and keeps the rest" {
     };
     var tree = try Ast.parse(gpa,
         \\[env]
-        \\TERM = rex
+        \\TERM = sagara
         \\LANG = C.UTF-8
     );
     defer tree.deinit(gpa);
@@ -402,7 +402,7 @@ test "apply: a later file's env replaces variables by name and keeps the rest" {
     try std.testing.expectEqual(3, config.environments.len);
     try std.testing.expectEqualStrings("COLORTERM", config.environments[0].key);
     try std.testing.expectEqualStrings("TERM", config.environments[1].key);
-    try std.testing.expectEqualStrings("rex", config.environments[1].value);
+    try std.testing.expectEqualStrings("sagara", config.environments[1].value);
     try std.testing.expectEqualStrings("LANG", config.environments[2].key);
 }
 
@@ -465,7 +465,7 @@ test "apply: font file resolves against the file's directory" {
     );
     defer a.deinit();
     try a.expectErrors(&.{});
-    try std.testing.expectEqualStrings("/etc/rex/fonts/mono.ttf", std.mem.span(a.config.font.faces.regular));
+    try std.testing.expectEqualStrings("/etc/sagara/fonts/mono.ttf", std.mem.span(a.config.font.faces.regular));
 }
 
 test "apply: keybinds override the previous keymap by chord" {
@@ -515,7 +515,7 @@ fn applyAndFree(allocator: std.mem.Allocator, source: []const u8) !void {
     var arena: std.heap.ArenaAllocator = .init(allocator);
     defer arena.deinit();
     var config = testConfig();
-    var result = try Sema.apply(allocator, &tree, &config, .{ .defaults = &defaults, .arena = arena.allocator(), .dir = "/etc/rex", .home = "/home/user" });
+    var result = try Sema.apply(allocator, &tree, &config, .{ .defaults = &defaults, .arena = arena.allocator(), .dir = "/etc/sagara", .home = "/home/user" });
     result.deinit(allocator);
 }
 
@@ -558,7 +558,7 @@ test "apply: fallback lines build the list in order, a bad line is skipped" {
     try a.expectErrors(&.{
         .{ .invalid_value, 3, "invalid value '\"\"' for font.fallback, expected a path to a font file, one per line, or none" },
     });
-    try expectFallbacks(a.config, &.{ "/usr/share/fonts/a.ttf", "/etc/rex/fonts/b.ttc", "/home/user/c.ttf" });
+    try expectFallbacks(a.config, &.{ "/usr/share/fonts/a.ttf", "/etc/sagara/fonts/b.ttc", "/home/user/c.ttf" });
     try std.testing.expect(a.result.set_by[keys.lookup(.font, "fallback").?] != null);
 }
 

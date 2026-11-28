@@ -6,7 +6,7 @@ const Allocator = std.mem.Allocator;
 const dirs = @import("../dirs/root.zig");
 
 /// Applied before the user file.
-pub const system = "/etc/rex/config";
+pub const system = "/etc/sagara/config";
 
 /// The user file, `<config dir>/config`. The caller owns the returned path.
 pub fn user(gpa: Allocator, app_dirs: *const dirs.Application) Allocator.Error![]u8 {

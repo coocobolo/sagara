@@ -40,7 +40,7 @@ pub fn build(b: *std.Build) !void {
 
     switch (target.result.os.tag) {
         .linux, .macos => {},
-        else => @panic("Rex builds for Linux and macOS only"),
+        else => @panic("Sagara builds for Linux and macOS only"),
     }
 
     // glad 0.1.36, gl 3.3 core, vendored: the generator only
@@ -80,8 +80,8 @@ pub fn build(b: *std.Build) !void {
         .files = &freetype_base_srcs,
         .flags = &.{
             "-DFT2_BUILD_LIBRARY",
-            "-DFT_CONFIG_OPTIONS_H=\"rex_ftoption.h\"",
-            "-DFT_CONFIG_MODULES_H=\"rex_ftmodule.h\"",
+            "-DFT_CONFIG_OPTIONS_H=\"sagara_ftoption.h\"",
+            "-DFT_CONFIG_MODULES_H=\"sagara_ftmodule.h\"",
         },
     });
     freetype_lib.root_module.addIncludePath(b.path("vendor/freetype"));
@@ -105,8 +105,8 @@ pub fn build(b: *std.Build) !void {
     const glfw_mod = glfw_c.createModule();
 
     // Core library module
-    // Only the rex module links native code; the fuzz module must not need it.
-    const mod = b.addModule("rex", .{
+    // Only the sagara module links native code; the fuzz module must not need it.
+    const mod = b.addModule("sagara", .{
         .root_source_file = b.path("src/root.zig"),
         .optimize = optimize,
         .target = target,
@@ -195,13 +195,13 @@ pub fn build(b: *std.Build) !void {
 
     if (target.result.os.tag == .linux) {
         // dlopen and pthread_* are part of libc from glibc 2.34 on, so
-        // neither libdl nor libpthread is linked; older glibc can't link Rex.
+        // neither libdl nor libpthread is linked; older glibc can't link Sagara.
         const min_glibc: std.SemanticVersion = .{ .major = 2, .minor = 34, .patch = 0 };
         if (target.result.isGnuLibC()) {
             const glibc = target.result.os.versionRange().gnuLibCVersion().?;
             if (glibc.order(min_glibc) == .lt) {
                 std.debug.panic(
-                    "Rex needs glibc {f} or later (dlopen and pthread in libc); the target has {f}",
+                    "Sagara needs glibc {f} or later (dlopen and pthread in libc); the target has {f}",
                     .{ min_glibc, glibc },
                 );
             }
@@ -221,9 +221,9 @@ pub fn build(b: *std.Build) !void {
         // and is found through pkg-config.
     }
 
-    // Rex's own `memset`, replacing compiler_rt's byte loop (#78). It needs
+    // Sagara's own `memset`, replacing compiler_rt's byte loop (#78). It needs
     // `no_builtin`, so it is its own module; executables import it, the
-    // `rex` library module and the fuzz module don't.
+    // `sagara` library module and the fuzz module don't.
     const memset_mod = b.createModule(.{
         .root_source_file = b.path("src/memset.zig"),
         .target = target,
@@ -234,14 +234,14 @@ pub fn build(b: *std.Build) !void {
 
     // Executable
     const exe = b.addExecutable(.{
-        .name = "rex",
+        .name = "sagara",
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/main.zig"),
             .target = target,
             .optimize = optimize,
             .strip = strip,
             .imports = &.{
-                .{ .name = "rex", .module = mod },
+                .{ .name = "sagara", .module = mod },
                 .{ .name = "memset", .module = memset_mod },
             },
             .link_libc = true,
@@ -254,8 +254,8 @@ pub fn build(b: *std.Build) !void {
     b.installArtifact(exe);
 
     b.installFile(
-        "assets/rex.desktop",
-        "share/applications/rex.desktop",
+        "assets/sagara.desktop",
+        "share/applications/sagara.desktop",
     );
 
     b.installDirectory(.{
@@ -264,12 +264,12 @@ pub fn build(b: *std.Build) !void {
         .install_subdir = "hicolor",
     });
 
-    // Built-in faces land in `<prefix>/share/rex/fonts`, beside `bin/rex`:
+    // Built-in faces land in `<prefix>/share/sagara/fonts`, beside `bin/sagara`:
     // Google Sans Code from `assets/fonts` (sources in its README) and Noto
     // Color Emoji, the test fixture, from `testdata/font`, so the tests and
     // the prefix share one copy. The check below requires each font's
     // copyright to head its OFL file.
-    const font_dir: std.Build.InstallDir = .{ .custom = "share/rex/fonts" };
+    const font_dir: std.Build.InstallDir = .{ .custom = "share/sagara/fonts" };
     const installed = .{
         "assets/fonts/GoogleSansCode[wght].ttf",
         "assets/fonts/GoogleSansCode-Italic[wght].ttf",
@@ -371,7 +371,7 @@ pub fn build(b: *std.Build) !void {
         .root_module = b.createModule(.{
             .root_source_file = b.path("bench/main.zig"),
             .imports = &.{
-                .{ .name = "rex", .module = mod },
+                .{ .name = "sagara", .module = mod },
                 .{ .name = "memset", .module = memset_mod },
             },
             .target = target,
@@ -404,7 +404,7 @@ pub fn build(b: *std.Build) !void {
     const layout_module = b.createModule(.{
         .root_source_file = b.path("tools/layout/inspect.zig"),
         .imports = &.{
-            .{ .name = "rex", .module = mod },
+            .{ .name = "sagara", .module = mod },
         },
         .target = target,
         .strip = strip,
@@ -418,7 +418,7 @@ pub fn build(b: *std.Build) !void {
     layout_run.stdio = .inherit;
     layout_run.has_side_effects = true;
     if (b.args) |args| layout_run.addArgs(args);
-    const layout_step = b.step("layout", "Inspect struct and union memory layouts across rex modules (flags after --)");
+    const layout_step = b.step("layout", "Inspect struct and union memory layouts across sagara modules (flags after --)");
     layout_step.dependOn(&layout_run.step);
 
     const run_step = b.step("run", "Run the app");
@@ -514,7 +514,7 @@ pub fn build(b: *std.Build) !void {
 
     for (test_imports) |import| mod.addImport(import.name, import.module);
     const test_step = b.step("test", "Run all tests");
-    test_step.dependOn(tests.run(tests.add("test-rex", mod, test_filters)));
+    test_step.dependOn(tests.run(tests.add("test-sagara", mod, test_filters)));
     test_step.dependOn(tests.run(tests.add("test-exe", exe.root_module, test_filters)));
     test_step.dependOn(tests.run(tests.add("test-memset", b.createModule(.{
         .root_source_file = b.path("src/memset_test.zig"),
@@ -789,10 +789,10 @@ const Tests = struct {
     }
 };
 
-// Subset of upstream CMakeLists.txt BASE_SRCS needed by Rex (SFNT/TrueType,
+// Subset of upstream CMakeLists.txt BASE_SRCS needed by Sagara (SFNT/TrueType,
 // CFF/OpenType, variable axes, PNG color bitmaps, auto-hinter, smooth raster).
-// Re-enable any omitted component here and in vendor/freetype/rex_ftmodule.h
-// or vendor/freetype/rex_ftoption.h.
+// Re-enable any omitted component here and in vendor/freetype/sagara_ftmodule.h
+// or vendor/freetype/sagara_ftoption.h.
 const freetype_base_srcs = [_][]const u8{
     "src/autofit/autofit.c",
     "src/base/ftbase.c",

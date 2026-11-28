@@ -1,4 +1,4 @@
-//! The `memset` that Rex's executables link instead of Zig 0.16.0's
+//! The `memset` that Sagara's executables link instead of Zig 0.16.0's
 //! `compiler_rt.memset`, which stores one byte per iteration and wins
 //! over the libc one at link time because it is defined in the
 //! executable (#78). Every `@memset` with a byte-repeating value, every
@@ -9,7 +9,7 @@
 //! otherwise LLVM turns the store loops below back into a `memset` call,
 //! which would be this function calling itself. The symbol is strong, so
 //! it replaces compiler_rt's weak one, and hidden, so only the executable
-//! binds to it; libc and the libraries Rex loads at runtime keep their own.
+//! binds to it; libc and the libraries Sagara loads at runtime keep their own.
 
 const std = @import("std");
 
@@ -23,7 +23,7 @@ comptime {
 
 /// C `memset`: sets `len` bytes at `dest` to `c` and returns `dest`.
 /// C passes `c` as an `int`; only its low byte is used, so taking a `u8`
-/// matches the C ABI on every target Rex supports, as compiler_rt does.
+/// matches the C ABI on every target Sagara supports, as compiler_rt does.
 ///
 /// Aligned to a cache line so its store loop sits at the same place in
 /// every build: when unrelated code moved it from offset 0 to 32,

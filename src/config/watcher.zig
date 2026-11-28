@@ -1,6 +1,6 @@
 //! Non-blocking Linux inotify configuration file watcher.
 //!
-//! Monitors the configuration directory (~/.config/rex/) for atomic writes,
+//! Monitors the configuration directory (~/.config/sagara/) for atomic writes,
 //! modifications, and moves, signaling the event loop when a reload is needed.
 
 const std = @import("std");

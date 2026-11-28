@@ -1,8 +1,8 @@
 const std = @import("std");
-const rex = @import("rex");
+const sagara = @import("sagara");
 
 comptime {
-    // Links Rex's `memset` over compiler_rt's (#78).
+    // Links Sagara's `memset` over compiler_rt's (#78).
     _ = @import("memset");
 }
 
@@ -11,7 +11,7 @@ pub const std_options: std.Options = .{
 };
 
 /// The built-in defaults; config files apply on top of them.
-const config = rex.config.default;
+const config = sagara.config.default;
 
 pub fn main(init: std.process.Init) !void {
     // Short-lived work that runs once (argument handling, the config
@@ -22,7 +22,7 @@ pub fn main(init: std.process.Init) !void {
     const environ = init.minimal.environ;
 
     var args = init.minimal.args.iterate();
-    const argv0 = args.next() orelse "rex";
+    const argv0 = args.next() orelse "sagara";
 
     var custom_config_path: ?[]const u8 = null;
     var subcmd: ?[]const u8 = null;
@@ -50,7 +50,7 @@ pub fn main(init: std.process.Init) !void {
         return;
     }
 
-    var app: rex.App = undefined;
+    var app: sagara.App = undefined;
     try app.init(init.gpa, init.io, &environ, argv0, &config, custom_config_path);
     defer app.deinit(init.gpa);
 
@@ -67,11 +67,11 @@ fn dispatchSubcommand(
     argv0: []const u8,
 ) !void {
     if (std.mem.eql(u8, sc, "tool")) {
-        try rex.tool.host.run(rex.tool.placeholder, init, argv0, environ);
+        try sagara.tool.host.run(sagara.tool.placeholder, init, argv0, environ);
         return;
     }
     if (std.mem.eql(u8, sc, "settings")) {
-        try rex.tool.host.run(rex.tool.settings, init, argv0, environ);
+        try sagara.tool.host.run(sagara.tool.settings, init, argv0, environ);
         return;
     }
 
@@ -79,7 +79,7 @@ fn dispatchSubcommand(
     var stdout_writer = std.Io.File.stdout().writerStreaming(init.io, &stdout_buffer);
     const out = &stdout_writer.interface;
     runCommand(init, arena, environ, args, sc, custom_config_path, argv0, out) catch |err| switch (err) {
-        // stdout closed early, e.g. `rex config defaults | head`: the
+        // stdout closed early, e.g. `sagara config defaults | head`: the
         // reader has what it wanted, so this isn't a failure.
         error.WriteFailed => if (isBrokenPipe(stdout_writer.err)) return else return err,
         else => return err,
@@ -101,7 +101,7 @@ fn runCommand(
         try out.writeAll(help);
     } else if (std.mem.eql(u8, sc, "wellbeing")) {
         const action = args.next() orelse {
-            try rex.tool.host.run(rex.tool.dashboard, init, argv0, environ);
+            try sagara.tool.host.run(sagara.tool.dashboard, init, argv0, environ);
             return;
         };
         const print = std.mem.eql(u8, action, "print");
@@ -113,15 +113,15 @@ fn runCommand(
         defer arena.free(home_dir);
         var envmap = try environ.createMap(arena);
         defer envmap.deinit();
-        var dirs = try rex.dirs.Application.resolve(
+        var dirs = try sagara.dirs.Application.resolve(
             arena,
-            rex.App.terminal_option.name,
+            sagara.App.terminal_option.name,
             home_dir,
             &envmap,
         );
         defer dirs.deinit(arena);
 
-        var wb = rex.builtin.wellbeing.Wellbeing.init(config.wellbeing);
+        var wb = sagara.builtin.wellbeing.Wellbeing.init(config.wellbeing);
 
         if (!print) {
             const now_s: i64 = @intCast(std.Io.Clock.Timestamp.now(init.io, .real).raw.toSeconds());
@@ -147,7 +147,7 @@ fn runCommand(
         if (std.mem.eql(u8, action, "locate")) {
             try configLocate(init.io, arena, environ, out);
         } else if (std.mem.eql(u8, action, "defaults")) {
-            try out.writeAll(rex.config.default_text);
+            try out.writeAll(sagara.config.default_text);
         } else if (std.mem.eql(u8, action, "validate")) {
             try configValidate(init.io, arena, environ, args.next() orelse custom_config_path, out);
         } else {
@@ -155,7 +155,7 @@ fn runCommand(
             std.process.exit(1);
         }
     } else {
-        printStderr("Unknown command. See rex --help\n");
+        printStderr("Unknown command. See sagara --help\n");
         std.process.exit(1);
     }
 }
@@ -170,29 +170,29 @@ fn printStderr(msg: []const u8) void {
 }
 
 const help =
-    \\Rex - a GPU-accelerated terminal emulator
+    \\Sagara - a GPU-accelerated terminal emulator
     \\
     \\Usage:
-    \\  rex [-c <path>]              Start Rex
-    \\  rex settings                 Open the settings window
-    \\  rex wellbeing                Open the wellbeing window
-    \\  rex wellbeing print          Print the wellbeing card
-    \\  rex wellbeing clear          Clear the wellbeing history
-    \\  rex config locate            Show where the config files are
-    \\  rex config defaults          Print every setting with its default
-    \\  rex config validate [<path>] Check a config file (default: the user file)
+    \\  sagara [-c <path>]              Start Sagara
+    \\  sagara settings                 Open the settings window
+    \\  sagara wellbeing                Open the wellbeing window
+    \\  sagara wellbeing print          Print the wellbeing card
+    \\  sagara wellbeing clear          Clear the wellbeing history
+    \\  sagara config locate            Show where the config files are
+    \\  sagara config defaults          Print every setting with its default
+    \\  sagara config validate [<path>] Check a config file (default: the user file)
     \\
     \\Options:
     \\  -c, --config <path>          Use this file instead of the user config file
     \\  -h, --help                   Show this help
     \\
-    \\Key bindings: see [keybinds] in `rex config defaults`.
+    \\Key bindings: see [keybinds] in `sagara config defaults`.
     \\
 ;
 
 fn configLocate(io: std.Io, arena: std.mem.Allocator, environ: *const std.process.Environ, out: *std.Io.Writer) !void {
-    const user_path = try rex.config.paths.userFromEnviron(arena, environ, rex.App.terminal_option.name);
-    const system_path = rex.config.paths.system;
+    const user_path = try sagara.config.paths.userFromEnviron(arena, environ, sagara.App.terminal_option.name);
+    const system_path = sagara.config.paths.system;
     try out.print("System config: {s} [{s}]\n", .{ system_path, if (exists(io, system_path)) "found" else "not found" });
     try out.print("User config:   {s} [{s}]\n", .{ user_path, if (exists(io, user_path)) "found" else "not found" });
 }
@@ -205,16 +205,16 @@ fn exists(io: std.Io, path: []const u8) bool {
 /// Prints every problem of the file at `explicit_path`, or of the user file,
 /// applied on this build's defaults. Exits 1 if it has errors.
 fn configValidate(io: std.Io, arena: std.mem.Allocator, environ: *const std.process.Environ, explicit_path: ?[]const u8, out: *std.Io.Writer) !void {
-    const path = explicit_path orelse try rex.config.paths.userFromEnviron(arena, environ, rex.App.terminal_option.name);
+    const path = explicit_path orelse try sagara.config.paths.userFromEnviron(arena, environ, sagara.App.terminal_option.name);
     const home: ?[]const u8 = environ.getAlloc(arena, "HOME") catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         else => null,
     };
 
-    var loaded = try rex.config.Loaded.load(arena, io, &config, home, &.{.file(path)});
+    var loaded = try sagara.config.Loaded.load(arena, io, &config, home, &.{.file(path)});
     defer loaded.deinit(arena);
     if (!loaded.found()) {
-        try out.print("{s}: not found; Rex uses its built-in defaults\n", .{path});
+        try out.print("{s}: not found; Sagara uses its built-in defaults\n", .{path});
         return;
     }
     try loaded.writeDiagnostics(out, .{ .source_line = true });

@@ -21,16 +21,16 @@ fn sighupHandler(_: posix.SIG) callconv(.c) void {
 const posix = std.posix;
 const system = posix.system;
 
-const rex = @import("root.zig");
+const sagara = @import("root.zig");
 pub const KitOverlay = @import("KitOverlay.zig");
 pub const Modal = @import("Modal.zig");
 pub const Pacing = @import("Pacing.zig");
 pub const Pointer = @import("Pointer.zig");
 const alert_dialog = @import("kit/alert_dialog.zig");
 
-const unicode = rex.unicode;
+const unicode = sagara.unicode;
 
-const renderer_mod = rex.renderer;
+const renderer_mod = sagara.renderer;
 const decoration_config = @import("renderer/decoration_config.zig");
 const view_options = @import("renderer/view_options.zig");
 const Atlas = renderer_mod.Atlas;
@@ -56,33 +56,33 @@ const kit_theme = @import("kit/Theme.zig");
 const kit_toast = @import("kit/toast.zig");
 const kit_widget = @import("kit/wellbeing_widget.zig");
 
-const Freetype = rex.FreeType;
-const Rasterizer = rex.FreeType.Rasterizer;
+const Freetype = sagara.FreeType;
+const Rasterizer = sagara.FreeType.Rasterizer;
 
-const input = rex.input;
+const input = sagara.input;
 const Binding = input.Binding;
 
-const Pty = rex.termio.Pty;
+const Pty = sagara.termio.Pty;
 const process = @import("termio/process.zig");
-const latency_trace = rex.driver.latency_trace;
+const latency_trace = sagara.driver.latency_trace;
 
-const Theme = rex.terminal.Theme;
-const Color = rex.terminal.cell.Color;
-const Terminal = rex.terminal.Terminal;
-const TermName = rex.terminal.term.TermName;
-const TerminalOption = rex.terminal.Option;
-const Screen = rex.terminal.screen.Screen;
-const Response = rex.terminal.Response;
+const Theme = sagara.terminal.Theme;
+const Color = sagara.terminal.cell.Color;
+const Terminal = sagara.terminal.Terminal;
+const TermName = sagara.terminal.term.TermName;
+const TerminalOption = sagara.terminal.Option;
+const Screen = sagara.terminal.screen.Screen;
+const Response = sagara.terminal.Response;
 
-const wellbeing = rex.builtin.wellbeing;
+const wellbeing = sagara.builtin.wellbeing;
 const FileWatch = @import("tool/FileWatch.zig");
 
 /// Largest selection copied to the clipboard, in bytes.
 const max_copy_size: usize = std.math.maxInt(u16) - 1;
 
-const Config = rex.config.Config;
-const Loaded = rex.config.Loaded;
-const diagnostics = rex.config.diagnostics;
+const Config = sagara.config.Config;
+const Loaded = sagara.config.Loaded;
+const diagnostics = sagara.config.diagnostics;
 
 /// How long a synchronized update (DEC mode 2026) may hold frames back.
 const sync_output_timeout_ms = 150;
@@ -96,31 +96,31 @@ pub const terminal_option: TerminalOption = .{
     .max_cols = 220,
     .tab_width = 8,
     .max_scrollback = 3896,
-    .name = "rex",
+    .name = "sagara",
     .version = "0.1.0",
 };
 
 pub const FrameBuilderType = FrameBuilder(terminal_option);
-pub const FrameType = rex.terminal.Frame(terminal_option);
+pub const FrameType = sagara.terminal.Frame(terminal_option);
 pub const RendererType = Renderer(terminal_option);
 pub const ScreenType = Screen(terminal_option);
 pub const TerminalType = Terminal(terminal_option);
 
-pub const Driver = rex.driver.Driver(terminal_option);
-pub const SingleDriverType = rex.driver.SingleDriver(terminal_option);
-pub const ThreadedDriverType = rex.driver.ThreadedDriver(terminal_option);
-pub const Events = rex.driver.Events;
-pub const SharedModes = rex.driver.SharedModes;
-pub const InputEvent = rex.driver.InputEvent;
-pub const resolveAnchor = rex.driver.resolveAnchor;
+pub const Driver = sagara.driver.Driver(terminal_option);
+pub const SingleDriverType = sagara.driver.SingleDriver(terminal_option);
+pub const ThreadedDriverType = sagara.driver.ThreadedDriver(terminal_option);
+pub const Events = sagara.driver.Events;
+pub const SharedModes = sagara.driver.SharedModes;
+pub const InputEvent = sagara.driver.InputEvent;
+pub const resolveAnchor = sagara.driver.resolveAnchor;
 
 /// Cold startup, environment, and config-reload metadata kept off `App`'s
 /// hot per-frame layout. Heap-allocated in `init` and destroyed in `deinit`.
 const Cold = struct {
     /// XDG / platform application directories. Owned, released in `deinit`.
-    dirs: rex.dirs.Application,
+    dirs: sagara.dirs.Application,
     /// Watches the user config file for live reload.
-    config_watcher: ?rex.config.Watcher = null,
+    config_watcher: ?sagara.config.Watcher = null,
     /// Arena holding strings and merged keymaps allocated during config load;
     /// swapped wholesale on reload and freed in `deinit`.
     config_arena: std.heap.ArenaAllocator,
@@ -129,7 +129,7 @@ const Cold = struct {
     config_path: []const u8,
     /// `$HOME`, for `~/` paths in config files. Owned, freed in `deinit`.
     home_dir: []const u8,
-    /// How rex was started, for when `/proc/self/exe` cannot be read.
+    /// How sagara was started, for when `/proc/self/exe` cannot be read.
     argv0: []const u8,
     /// Built-in defaults every config is built from. Static, owned by the
     /// caller of `init`.
@@ -157,7 +157,7 @@ driver: Driver,
 /// Input latency trace (`-Dtrace-latency`), created in `init` and written
 /// to `latency_path` in `deinit` once the driver has stopped.
 latency: latency_trace.Handle = latency_trace.none,
-/// Where the trace goes: `$REX_LATENCY_TRACE`, or `latency-<pid>.csv` in
+/// Where the trace goes: `$SAGARA_LATENCY_TRACE`, or `latency-<pid>.csv` in
 /// the state directory. Owned, freed in `deinit`.
 latency_path: if (latency_trace.enabled) []u8 else void =
     if (latency_trace.enabled) &.{} else {},
@@ -190,7 +190,7 @@ platform: Platform,
 
 // Pointer, hover, scroll, and selection state
 pointer: Pointer = .{},
-selection: rex.Selection = .empty,
+selection: sagara.Selection = .empty,
 
 // Font state
 /// Current font size, in logical pixels (pixels at 100% scale).
@@ -248,7 +248,7 @@ pub fn init(
     const wayland_session = envmap.get("WAYLAND_DISPLAY") != null or
         std.mem.eql(u8, envmap.get("XDG_SESSION_TYPE") orelse "", "wayland");
 
-    var dirs = try rex.dirs.Application.resolve(
+    var dirs = try sagara.dirs.Application.resolve(
         gpa,
         terminal_option.name,
         home_dir,
@@ -262,12 +262,12 @@ pub fn init(
     const user_cfg_path: []const u8 = if (custom_config_path) |ccp|
         try gpa.dupe(u8, ccp)
     else
-        try rex.config.paths.user(gpa, &dirs);
+        try sagara.config.paths.user(gpa, &dirs);
     errdefer gpa.free(user_cfg_path);
 
     // At startup a file with errors still applies its valid entries; the
     // banner names the first problem (decision P4).
-    var loaded = try Loaded.load(gpa, io, config, home_dir, &.{ .file(rex.config.paths.system), .file(user_cfg_path) });
+    var loaded = try Loaded.load(gpa, io, config, home_dir, &.{ .file(sagara.config.paths.system), .file(user_cfg_path) });
     defer loaded.deinit(gpa);
     logConfigDiagnostics(gpa, &loaded);
     // Before takeArena: the filled paths live in this arena.
@@ -309,14 +309,14 @@ pub fn init(
     defer gpa.free(login_shell);
 
     // A [shell] setting that can't start (a missing program or directory)
-    // must not keep Rex from starting: fall back to the login shell in
-    // Rex's own directory, and say so.
+    // must not keep Sagara from starting: fall back to the login shell in
+    // Sagara's own directory, and say so.
     const shell_spec: process.ShellSpec = .{
         .program = active_config.shell.program,
         .arguments = active_config.shell.arguments,
         .working_directory = active_config.shell.working_directory,
     };
-    var failure: ?rex.termio.pty.SpawnFailure = null;
+    var failure: ?sagara.termio.pty.SpawnFailure = null;
     var pty = process.spawnShell(gpa, io, shell_spec, login_shell, block.slice, &failure) catch |err| switch (err) {
         error.SpawnFailed => if (shell_spec.isDefault()) {
             if (failure) |f| log.err("the shell failed to start: {f}", .{f}) else log.err("the shell failed to start: {}", .{err});
@@ -408,7 +408,7 @@ pub fn init(
     // Created before the driver, which writes to it, and destroyed after it.
     const latency: latency_trace.Handle = if (latency_trace.enabled) try latency_trace.Trace.create(gpa) else {};
     errdefer if (latency_trace.enabled) latency.?.destroy(gpa);
-    const latency_path = if (latency_trace.enabled) environ.getAlloc(gpa, "REX_LATENCY_TRACE") catch |err| switch (err) {
+    const latency_path = if (latency_trace.enabled) environ.getAlloc(gpa, "SAGARA_LATENCY_TRACE") catch |err| switch (err) {
         error.EnvironmentVariableMissing => try std.fmt.allocPrint(gpa, "{s}/latency-{d}.csv", .{ dirs.state, std.c.getpid() }),
         else => |e| return e,
     } else {};
@@ -419,11 +419,11 @@ pub fn init(
 
     // XTGETTCAP reports the TERM the shell got, config override included.
     const term_name: TermName = TermName.init(envmap.get("TERM") orelse "") catch blk: {
-        log.warn("TERM is longer than {d} bytes; XTGETTCAP will not report it", .{rex.terminal.term.max_term_name_len});
+        log.warn("TERM is longer than {d} bytes; XTGETTCAP will not report it", .{sagara.terminal.term.max_term_name_len});
         break :blk .empty;
     };
     const resolved_theme = active_config.resolvedTheme();
-    const driver_options: rex.driver.Options = .{
+    const driver_options: sagara.driver.Options = .{
         .theme = resolved_theme,
         .sync_output_timeout_ms = sync_output_timeout_ms,
         .term_name = term_name,
@@ -438,7 +438,7 @@ pub fn init(
     const classifier = try unicode.Classifier.init(active_config.selection.classifier);
     const now_ns = awakeNs(io);
 
-    const watcher: ?rex.config.Watcher = rex.config.Watcher.init(
+    const watcher: ?sagara.config.Watcher = sagara.config.Watcher.init(
         std.fs.path.dirname(user_cfg_path) orelse dirs.config,
         std.fs.path.basename(user_cfg_path),
     );
@@ -1118,7 +1118,7 @@ fn buildSelectionState(self: *App, frame: *const FrameType) ?SelectionState {
 }
 
 fn updateWindowTitle(self: *App) void {
-    var buf: [rex.terminal.max_title_len:0]u8 = undefined;
+    var buf: [sagara.terminal.max_title_len:0]u8 = undefined;
     self.window.setTitle(windowTitle(self.config.window.title, self.driver.copyTitle(&buf)));
 }
 
@@ -1633,7 +1633,7 @@ pub fn reloadConfig(self: *App) void {
     // setting removed from a file falls back to its default. The current
     // config stays valid until the swap below.
     var loaded = Loaded.load(self.allocator, self.io, self.cold.base_config, self.cold.home_dir, &.{
-        .file(rex.config.paths.system),
+        .file(sagara.config.paths.system),
         .file(self.cold.config_path),
     }) catch |err| {
         var err_buf: [128]u8 = undefined;
@@ -1790,7 +1790,7 @@ pub fn reloadConfig(self: *App) void {
     self.notifySimple("Configuration", "Configuration reloaded", .info);
 }
 
-fn handleAction(self: *App, action: rex.input.Action) void {
+fn handleAction(self: *App, action: sagara.input.Action) void {
     switch (action) {
         .paste_clipboard => self.pasteFromClipboard(),
         .copy_selection => {
@@ -1909,7 +1909,7 @@ fn handleAction(self: *App, action: rex.input.Action) void {
 
 fn resolveExe(self: *const App, buf: *[std.fs.max_path_bytes]u8, label: []const u8) []const u8 {
     // Linux reads /proc/self/exe here, which works whatever PATH and
-    // the working directory have become since rex started.
+    // the working directory have become since sagara started.
     const len = std.process.executablePath(self.io, buf) catch |err| {
         log.warn("{s}: executable path unavailable ({}), using argv[0]", .{ label, err });
         return self.cold.argv0;
@@ -1917,7 +1917,7 @@ fn resolveExe(self: *const App, buf: *[std.fs.max_path_bytes]u8, label: []const 
     return buf[0..len];
 }
 
-/// Starts a tool window (`rex <subcommand>`) as a separate process. A second
+/// Starts a tool window (`sagara <subcommand>`) as a separate process. A second
 /// start hits the tool's lock and exits; `reapDetached` collects it.
 fn openToolWindow(self: *App, subcommand: []const u8, label: []const u8) void {
     var exe_buf: [std.fs.max_path_bytes]u8 = undefined;
@@ -1929,7 +1929,7 @@ fn openToolWindow(self: *App, subcommand: []const u8, label: []const u8) void {
     process.reapDetached(child, label);
 }
 
-/// Starts another rex as a separate process in the shell's working
+/// Starts another sagara as a separate process in the shell's working
 /// directory. The new window does not depend on this one: it has its
 /// own process group and null stdio, and outlives this process. A
 /// failure is logged and this window carries on.
@@ -1974,7 +1974,7 @@ fn snapToLiveView(self: *App) void {
     self.applyEffects(.of(.redraw));
 }
 
-/// Whether the config names a font. The built-in defaults don't: Rex has no
+/// Whether the config names a font. The built-in defaults don't: Sagara has no
 /// bundled font yet (#20).
 fn hasFontFile(font: Config.Font) bool {
     return font.faces.regular[0] != 0;
@@ -1982,13 +1982,13 @@ fn hasFontFile(font: Config.Font) bool {
 
 /// Points faces the config left unset at the faces installed next to
 /// this executable. A key the config set, including `none`, stays.
-fn useBuiltinFonts(io: std.Io, arena: std.mem.Allocator, loaded: *rex.config.Loaded, argv0: []const u8) !void {
+fn useBuiltinFonts(io: std.Io, arena: std.mem.Allocator, loaded: *sagara.config.Loaded, argv0: []const u8) !void {
     var exe_buf: [std.fs.max_path_bytes]u8 = undefined;
     const exe: []const u8 = if (std.process.executablePath(io, &exe_buf)) |len|
         exe_buf[0..len]
     else |_|
         argv0;
-    try rex.config.builtin_font.apply(io, arena, loaded, exe);
+    try sagara.config.builtin_font.apply(io, arena, loaded, exe);
 }
 
 /// The UI kit for a window at display `scale`, with the UI font installed
@@ -2007,7 +2007,7 @@ fn createKit(gpa: std.mem.Allocator, io: std.Io, argv0: []const u8, scale: f32, 
 }
 
 fn createKitFrom(gpa: std.mem.Allocator, exe: []const u8, scale: f32, terminal_face: [*:0]const u8) !*KitOverlay {
-    const names = rex.config.font_files;
+    const names = sagara.config.font_files;
     const dir = try names.fontDir(gpa, exe);
     defer gpa.free(dir);
     // FreeType opens the files in `create`; the paths are not kept.
@@ -2035,7 +2035,7 @@ fn missingBuiltinFace(io: std.Io, allocator: std.mem.Allocator, argv0: []const u
         exe_buf[0..len]
     else |_|
         argv0;
-    return rex.config.builtin_font.regularPath(allocator, exe) catch rex.config.font_files.regular_name;
+    return sagara.config.builtin_font.regularPath(allocator, exe) catch sagara.config.font_files.regular_name;
 }
 
 /// Logs every config problem in full: the banner shows only the first one,
@@ -2104,9 +2104,9 @@ pub fn requestQuit(self: *App) void {
 /// The name of the program in the terminal's foreground, in `buf`, or
 /// null when that is the shell, cannot be read, or is not printable ASCII.
 fn foregroundProgram(self: *const App, buf: []u8) ?[]const u8 {
-    const group = rex.termio.pty.foregroundGroup(self.driver.getMasterFd()) orelse return null;
+    const group = sagara.termio.pty.foregroundGroup(self.driver.getMasterFd()) orelse return null;
     if (group == self.driver.getPid()) return null;
-    const name = rex.termio.pty.foregroundCommForGroup(group, buf) orelse return null;
+    const name = sagara.termio.pty.foregroundCommForGroup(group, buf) orelse return null;
     for (name) |byte| if (byte < 0x20 or byte > 0x7e) return null;
     return name;
 }
@@ -2138,7 +2138,7 @@ fn dialogTakesInput(self: *const App) bool {
 /// Whether a program other than the shell is in the terminal's foreground.
 /// When that can't be read, true: better to ask once too often.
 fn programRunning(self: *const App) bool {
-    const group = rex.termio.pty.foregroundGroup(self.driver.getMasterFd()) orelse return true;
+    const group = sagara.termio.pty.foregroundGroup(self.driver.getMasterFd()) orelse return true;
     return group != self.driver.getPid();
 }
 
@@ -2181,7 +2181,7 @@ fn dismissWellbeingOverlay(self: *App) void {
 /// Routes physical key events to active UI modals, overlays, and application keybindings.
 /// Returns true when the event was consumed by the UI layer, signaling the input callback
 /// to bypass terminal key encoding and suppress trailing text input callbacks.
-fn routeKeyToUi(self: *App, maybe_key: ?rex.input.Key, mods: rex.input.Modifiers) bool {
+fn routeKeyToUi(self: *App, maybe_key: ?sagara.input.Key, mods: sagara.input.Modifiers) bool {
     const k = maybe_key orelse return false;
 
     if (self.dialogTakesInput()) {
@@ -2201,7 +2201,7 @@ fn routeKeyToUi(self: *App, maybe_key: ?rex.input.Key, mods: rex.input.Modifiers
         }
     }
 
-    if (rex.input.matchBinding(self.config.keymap, k, mods)) |act| {
+    if (sagara.input.matchBinding(self.config.keymap, k, mods)) |act| {
         self.handleAction(act);
         return true;
     }
@@ -2209,10 +2209,10 @@ fn routeKeyToUi(self: *App, maybe_key: ?rex.input.Key, mods: rex.input.Modifiers
     return false;
 }
 
-fn handleLockScreenKey(self: *App, k: rex.input.Key, mods: rex.input.Modifiers) void {
+fn handleLockScreenKey(self: *App, k: sagara.input.Key, mods: sagara.input.Modifiers) void {
     // Ctrl+Shift+D is the emergency unlock shortcut alongside unlock keybindings.
     const ctrl_shift_d = mods.ctrl and mods.shift and !mods.alt and !mods.super and k == .d;
-    const is_unlock_binding = if (rex.input.matchBinding(self.config.keymap, k, mods)) |act| switch (act) {
+    const is_unlock_binding = if (sagara.input.matchBinding(self.config.keymap, k, mods)) |act| switch (act) {
         .focus_skip, .wellbeing_dismiss, .toast_dismiss, .toast_activate => true,
         else => false,
     } else false;
@@ -2235,7 +2235,7 @@ fn handleLockScreenKey(self: *App, k: rex.input.Key, mods: rex.input.Modifiers) 
     }
 }
 
-fn handleDialogKey(self: *App, k: rex.input.Key, mods: rex.input.Modifiers) void {
+fn handleDialogKey(self: *App, k: sagara.input.Key, mods: sagara.input.Modifiers) void {
     const kit = self.kit orelse {
         if (self.modal.phase == .quit_confirm) self.confirmQuit();
         return;
@@ -2278,7 +2278,7 @@ fn onKey(self: *App, event: PlatformEvents.KeyEvent) void {
     const pressed_at = if (latency_trace.enabled) latency_trace.now(self.io) else {};
     self.wellbeing_state.recordActivity();
 
-    // The backend drops keys Rex has no name for, so this is always present.
+    // The backend drops keys Sagara has no name for, so this is always present.
     const maybe_key: ?input.Key = event.key;
     const key_mods = event.mods;
 
@@ -2308,7 +2308,7 @@ fn onKey(self: *App, event: PlatformEvents.KeyEvent) void {
     };
 
     var buf: [input.encode.max_len]u8 = undefined;
-    // A key Rex has no name for sends nothing by itself.
+    // A key Sagara has no name for sends nothing by itself.
     const bytes = if (maybe_key) |k| input.encode.encode(k, key_mods, key_modes, &buf) else "";
     if (bytes.len > 0) {
         // The key went out encoded, so its character must not follow
@@ -2441,7 +2441,7 @@ fn reconcilePendingClipboard(self: *App) void {
 }
 
 fn applyClipboardWrite(
-    targets: rex.terminal.term.Clipboard.Targets,
+    targets: sagara.terminal.term.Clipboard.Targets,
     data: []const u8,
     window: *Window,
     buf: *[Modal.max_clipboard_bytes + 1]u8,
@@ -2459,8 +2459,8 @@ fn applyClipboardWrite(
 
 fn applyClipboardRead(
     gpa: std.mem.Allocator,
-    targets: rex.terminal.term.Clipboard.Targets,
-    format: rex.terminal.term.ControlFormat,
+    targets: sagara.terminal.term.Clipboard.Targets,
+    format: sagara.terminal.term.ControlFormat,
     window: *Window,
     driver: *Driver,
 ) void {
@@ -2490,7 +2490,7 @@ fn applyClipboardRead(
 pub fn serveClipboard(
     gpa: std.mem.Allocator,
     policy: Config.Clipboard,
-    request: rex.driver.ClipboardRequest,
+    request: sagara.driver.ClipboardRequest,
     window: *Window,
     driver: *Driver,
     buf: *[Modal.max_clipboard_bytes + 1]u8,
@@ -2506,7 +2506,7 @@ pub fn serveClipboard(
     }
 }
 
-fn sendEmptyReply(driver: *Driver, format: rex.terminal.term.ControlFormat, selection: u8) void {
+fn sendEmptyReply(driver: *Driver, format: sagara.terminal.term.ControlFormat, selection: u8) void {
     var buf: [16]u8 = undefined;
     const reply = Modal.writeReadReply(buf[0..Modal.readReplyLen(format, 0)], format, selection, "");
     driver.sendBytes(reply) catch |err| log.err("OSC 52: cannot send the empty reply: {}", .{err});
@@ -2574,7 +2574,7 @@ fn activateHyperlink(self: *App, uri: []const u8) void {
     const option = self.config.hyperlink;
     if (!option.enabled) return;
     const colon = std.mem.indexOfScalar(u8, uri, ':') orelse return;
-    const Scheme = rex.config.hyperlink.Scheme;
+    const Scheme = sagara.config.hyperlink.Scheme;
     const scheme = std.meta.stringToEnum(Scheme, uri[0..colon]) orelse return;
     if (!option.schemes.contains(scheme)) return;
 
@@ -3011,7 +3011,7 @@ fn onFramebufferSize(self: *App, width: u32, height: u32) void {
 }
 
 fn onContentScale(self: *App, x: f32, y: f32) void {
-    _ = y; // the backend reports one scale per axis; Rex uses the horizontal one
+    _ = y; // the backend reports one scale per axis; Sagara uses the horizontal one
     if (!isValidContentScale(x)) return;
     self.content_scale_pending = x;
 }

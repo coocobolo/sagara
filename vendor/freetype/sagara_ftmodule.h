@@ -1,4 +1,4 @@
-/* Active FreeType modules for Rex.
+/* Active FreeType modules for Sagara.
  * Re-enable any disabled driver or renderer by uncommenting its line below and
  * adding the matching source file back to `freetype_base_srcs` in build.zig. */
 

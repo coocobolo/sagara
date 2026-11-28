@@ -15,7 +15,7 @@ const defaults = testConfig();
 const no_alloc_ctx: keys.Context = .{
     .defaults = &defaults,
     .arena = std.testing.failing_allocator,
-    .dir = "/etc/rex",
+    .dir = "/etc/sagara",
     .home = "/home/user",
 };
 
@@ -203,8 +203,8 @@ test "apply: text is UTF-8 without control characters, auto is null" {
     const index = keys.lookup(.window, "title").?;
     try std.testing.expectEqual(null, config.window.title);
 
-    try keys.apply(&config, ctx, index, "\"Rex \u{2014} work\"");
-    try std.testing.expectEqualStrings("Rex \u{2014} work", config.window.title.?);
+    try keys.apply(&config, ctx, index, "\"Sagara \u{2014} work\"");
+    try std.testing.expectEqualStrings("Sagara \u{2014} work", config.window.title.?);
     try keys.apply(&config, ctx, index, "\"auto\""); // quoted: the literal text
     try std.testing.expectEqualStrings("auto", config.window.title.?);
     try keys.apply(&config, ctx, index, "auto");
@@ -312,7 +312,7 @@ test "apply: font file resolves its path" {
     try keys.apply(&config, ctx, file, "/usr/share/fonts/a.ttf");
     try std.testing.expectEqualStrings("/usr/share/fonts/a.ttf", std.mem.span(config.font.faces.regular));
     try keys.apply(&config, ctx, file, "fonts/b.ttf");
-    try std.testing.expectEqualStrings("/etc/rex/fonts/b.ttf", std.mem.span(config.font.faces.regular));
+    try std.testing.expectEqualStrings("/etc/sagara/fonts/b.ttf", std.mem.span(config.font.faces.regular));
     try keys.apply(&config, ctx, file, "~/fonts/c.ttf");
     try std.testing.expectEqualStrings("/home/user/fonts/c.ttf", std.mem.span(config.font.faces.regular));
     try keys.apply(&config, ctx, file, "\"/my fonts/d,wght.ttf\"");
@@ -336,7 +336,7 @@ test "apply: style and emoji files resolve their paths, none clears them" {
     inline for (styles) |style| {
         const key = keys.lookup(.font, style[0]).?;
         try keys.apply(&config, ctx, key, "fonts/s.ttf");
-        try std.testing.expectEqualStrings("/etc/rex/fonts/s.ttf", std.mem.span(@field(config.font.faces, style[1]).?));
+        try std.testing.expectEqualStrings("/etc/sagara/fonts/s.ttf", std.mem.span(@field(config.font.faces, style[1]).?));
         try keys.apply(&config, ctx, key, "none");
         try std.testing.expectEqual(null, @field(config.font.faces, style[1]));
     }
@@ -373,7 +373,7 @@ test "writeExpected: describes each kind" {
         .{ .bell, "enabled", "true or false" },
         .{ .window, "on_close", "one of: ask, ask_if_running, close" },
         .{ .window, "platform", "one of: auto, wayland, x11" },
-        .{ .window, "title", "text, like \"rex\", or auto" },
+        .{ .window, "title", "text, like \"sagara\", or auto" },
         .{ .window, "width", "a whole number from 1 to 65535" },
         .{ .bell, "volume", "a number from 0 to 1" },
         .{ .toast, "duration", "a duration of at least 1ms, like 500ms, 30s, 25m or 1h" },

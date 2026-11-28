@@ -1,5 +1,5 @@
 .{
-    .name = .rex,
+    .name = .sagara,
     .version = "0.1.0",
     .minimum_zig_version = "0.16.0",
     .dependencies = .{
@@ -17,5 +17,5 @@
         "build.zig.zon",
         "vendor",
     },
-    .fingerprint = 0xee6003c0657fb507,
+    .fingerprint = 0x507ea426858511cd,
 }

@@ -13,7 +13,7 @@ pub const Scheme = enum {
 
 pub const SchemeSet = std.EnumSet(Scheme);
 
-/// When the underline Rex adds to linked text is visible (ADR 0013).
+/// When the underline Sagara adds to linked text is visible (ADR 0013).
 pub const UnderlineVisibility = enum {
     never,
     always,
@@ -73,10 +73,10 @@ pub const TooltipLayout = struct {
 pub const Hyperlink = struct {
     /// Whether Ctrl+click opens OSC 8 links.
     enabled: bool = true,
-    /// Underline Rex adds to linked text without SGR 4: never, always, or
+    /// Underline Sagara adds to linked text without SGR 4: never, always, or
     /// only on hover. An explicit SGR underline is always drawn.
     underline: UnderlineVisibility = .always,
-    /// Style of the underline Rex adds to linked text. An explicit SGR
+    /// Style of the underline Sagara adds to linked text. An explicit SGR
     /// underline keeps its own style.
     underline_style: UnderlineStyle = .single,
     /// When to show the target URI in a tooltip while hovering a link.

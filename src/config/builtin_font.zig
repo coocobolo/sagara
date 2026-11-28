@@ -1,4 +1,4 @@
-//! Fills the config's unset faces with the ones Rex ships
+//! Fills the config's unset faces with the ones Sagara ships
 //! (`font_files.zig`). An unset `[font] file` uses the text faces there. An
 //! unset `emoji_file` uses the color emoji face. A config that sets `none`
 //! leaves that slot empty.
@@ -81,24 +81,24 @@ pub fn apply(
 }
 
 test "regularPath: the shipped regular face beside the executable" {
-    const path = try regularPath(std.testing.allocator, "/opt/rex/bin/rex");
+    const path = try regularPath(std.testing.allocator, "/opt/sagara/bin/sagara");
     defer std.testing.allocator.free(path);
-    try std.testing.expectEqualStrings("/opt/rex/share/rex/fonts/" ++ regular_name, path);
+    try std.testing.expectEqualStrings("/opt/sagara/share/sagara/fonts/" ++ regular_name, path);
 }
 
 test "apply: an unset config takes the shipped faces" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     try tmp.dir.createDirPath(std.testing.io, "bin");
-    try tmp.dir.createDirPath(std.testing.io, "share/rex/fonts");
-    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "share/rex/fonts/" ++ regular_name, .data = "regular" });
-    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "share/rex/fonts/" ++ italic_name, .data = "italic" });
-    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "share/rex/fonts/" ++ emoji_name, .data = "emoji" });
+    try tmp.dir.createDirPath(std.testing.io, "share/sagara/fonts");
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "share/sagara/fonts/" ++ regular_name, .data = "regular" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "share/sagara/fonts/" ++ italic_name, .data = "italic" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "share/sagara/fonts/" ++ emoji_name, .data = "emoji" });
 
     var prefix_buf: [std.fs.max_path_bytes]u8 = undefined;
     const prefix_len = try tmp.dir.realPath(std.testing.io, &prefix_buf);
     const prefix = prefix_buf[0..prefix_len];
-    const exe = try std.fmt.allocPrint(std.testing.allocator, "{s}/bin/rex", .{prefix});
+    const exe = try std.fmt.allocPrint(std.testing.allocator, "{s}/bin/sagara", .{prefix});
     defer std.testing.allocator.free(exe);
 
     var arena_owner: std.heap.ArenaAllocator = .init(std.testing.allocator);
@@ -128,7 +128,7 @@ test "apply: a set file and emoji none stay as the config wrote them" {
     }});
     defer loaded.deinit(std.testing.allocator);
 
-    try apply(std.testing.io, loaded.arena.allocator(), &loaded, "/opt/rex/bin/rex");
+    try apply(std.testing.io, loaded.arena.allocator(), &loaded, "/opt/sagara/bin/sagara");
     const faces = loaded.config.font.faces;
     try std.testing.expectEqualStrings("/fonts/custom.ttf", std.mem.span(faces.regular));
     try std.testing.expectEqual(null, faces.italic);
@@ -138,5 +138,5 @@ test "apply: a set file and emoji none stay as the config wrote them" {
 test "apply: a missing built-in text face is an error" {
     var loaded = try Loaded.load(std.testing.allocator, std.testing.io, &defaults.default, null, &.{});
     defer loaded.deinit(std.testing.allocator);
-    try std.testing.expectError(error.BuiltinFontMissing, apply(std.testing.io, loaded.arena.allocator(), &loaded, "/opt/rex/bin/rex"));
+    try std.testing.expectError(error.BuiltinFontMissing, apply(std.testing.io, loaded.arena.allocator(), &loaded, "/opt/sagara/bin/sagara"));
 }

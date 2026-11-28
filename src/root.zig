@@ -1,6 +1,6 @@
-//! Root of the `rex` module: the application plus each subsystem's
+//! Root of the `sagara` module: the application plus each subsystem's
 //! namespace. Types are reached through their namespace, e.g.
-//! `rex.terminal.Terminal` or `rex.vt.Parser`; nothing is re-exported
+//! `sagara.terminal.Terminal` or `sagara.vt.Parser`; nothing is re-exported
 //! twice.
 const std = @import("std");
 

@@ -122,7 +122,7 @@ pub const Ui = struct {
 
 pub const Window = struct {
     /// The title while `title` is `auto` and no program has set one.
-    pub const default_title: [:0]const u8 = "rex";
+    pub const default_title: [:0]const u8 = "sagara";
 
     platform: window_types.Platform = .auto,
     background: window_types.Background,
@@ -209,14 +209,14 @@ pub const Window = struct {
     }
 };
 
-/// What runs in the terminal (`[shell]`). Read once, when Rex starts.
+/// What runs in the terminal (`[shell]`). Read once, when Sagara starts.
 pub const Shell = struct {
     /// An absolute path. Null starts `$SHELL`, then the login shell from
     /// the passwd database, then /bin/sh.
     program: ?[:0]const u8 = null,
     /// argv[1] and on; argv[0] is the program.
     arguments: []const [:0]const u8 = &.{},
-    /// Null: the directory Rex was started in.
+    /// Null: the directory Sagara was started in.
     working_directory: ?[:0]const u8 = null,
 };
 

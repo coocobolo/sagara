@@ -8,7 +8,7 @@ const gpa = std.testing.allocator;
 const io = std.testing.io;
 
 fn text(label: []const u8, bytes: []const u8) Loaded.Source {
-    return .{ .label = label, .from = .{ .text = .{ .bytes = bytes, .dir = "/etc/rex" } } };
+    return .{ .label = label, .from = .{ .text = .{ .bytes = bytes, .dir = "/etc/sagara" } } };
 }
 
 fn key(comptime section: keys.Section, comptime name: []const u8) keys.KeyIndex {
@@ -82,7 +82,7 @@ test "load: key bindings merge across layers" {
 test "load: relative paths resolve against the source's directory" {
     var loaded = try Loaded.load(gpa, io, &test_config, null, &.{text("system", "[font]\nfile = fonts/a.ttf\n")});
     defer loaded.deinit(gpa);
-    try std.testing.expectEqualStrings("/etc/rex/fonts/a.ttf", std.mem.span(loaded.config.font.faces.regular));
+    try std.testing.expectEqualStrings("/etc/sagara/fonts/a.ttf", std.mem.span(loaded.config.font.faces.regular));
 }
 
 test "load: a missing file is not a problem and changes nothing" {
@@ -184,7 +184,7 @@ test "takeArena: the config outlives the diagnostics" {
     defer arena.deinit();
     const config = loaded.config;
     loaded.deinit(gpa);
-    try std.testing.expectEqualStrings("/etc/rex/a.ttf", std.mem.span(config.font.faces.regular));
+    try std.testing.expectEqualStrings("/etc/sagara/a.ttf", std.mem.span(config.font.faces.regular));
 }
 
 fn loadAll(allocator: std.mem.Allocator, path: []const u8) !void {

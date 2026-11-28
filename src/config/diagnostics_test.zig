@@ -18,7 +18,7 @@ fn parse(text: []const u8) !diagnostics.File {
     const sema = try Sema.apply(gpa, &tree, &config, .{
         .defaults = &test_config,
         .arena = arena.allocator(),
-        .dir = "/etc/rex",
+        .dir = "/etc/sagara",
         .home = null,
     });
     return .{ .source = source, .tree = tree, .sema = sema };
@@ -31,7 +31,7 @@ fn expectFormatted(text: []const u8, options: diagnostics.FormatOptions, expecte
     var out: std.Io.Writer.Allocating = .init(gpa);
     defer out.deinit();
     var it = file.iterator();
-    while (it.next()) |d| try diagnostics.format(&file, "rex.conf", d, &out.writer, options);
+    while (it.next()) |d| try diagnostics.format(&file, "sagara.conf", d, &out.writer, options);
     try std.testing.expectEqualStrings(expected, out.written());
 }
 
@@ -42,15 +42,15 @@ test "format: 1-based line and column, severity, message" {
         \\nope = 1
         \\
     , .{},
-        \\rex.conf:1:1: error: unclosed section header, expected ']'
-        \\rex.conf:3:1: warning: unknown key 'nope' in [font]
+        \\sagara.conf:1:1: error: unclosed section header, expected ']'
+        \\sagara.conf:3:1: warning: unknown key 'nope' in [font]
         \\
     );
 }
 
 test "format: lines end at CRLF and lone CR" {
     try expectFormatted("[font]\r\nsize = 1\rnope = 2\r\n", .{ .source_line = true },
-        \\rex.conf:3:1: warning: unknown key 'nope' in [font]
+        \\sagara.conf:3:1: warning: unknown key 'nope' in [font]
         \\nope = 2
         \\^
         \\
@@ -59,7 +59,7 @@ test "format: lines end at CRLF and lone CR" {
 
 test "format: the caret copies tabs" {
     try expectFormatted("[toast]\n\tenabled =\tbig\n", .{ .source_line = true }, "" ++
-        "rex.conf:2:12: warning: invalid value 'big' for toast.enabled, expected true or false\n" ++
+        "sagara.conf:2:12: warning: invalid value 'big' for toast.enabled, expected true or false\n" ++
         "\tenabled =\tbig\n" ++
         "\t         \t^\n");
 }
@@ -67,10 +67,10 @@ test "format: the caret copies tabs" {
 test "format: the caret counts code points, the column bytes" {
     // 'é' is two bytes: the error is at byte column 5, the caret 4 places in.
     try expectFormatted("[é] x\n", .{ .source_line = true }, "" ++
-        "rex.conf:1:2: warning: unknown section '[é]'\n" ++
+        "sagara.conf:1:2: warning: unknown section '[é]'\n" ++
         "[é] x\n" ++
         " ^\n" ++
-        "rex.conf:1:6: error: unexpected text after section header\n" ++
+        "sagara.conf:1:6: error: unexpected text after section header\n" ++
         "[é] x\n" ++
         "    ^\n");
 }

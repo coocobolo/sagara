@@ -131,7 +131,7 @@ pub const Bounds = struct {
 pub const Reload = enum {
     /// On the next config reload.
     live,
-    /// Only when Rex starts; a reload keeps the running value.
+    /// Only when Sagara starts; a reload keeps the running value.
     restart,
 };
 
@@ -328,7 +328,7 @@ const tail_rows = [_]Key{
     .{ .section = .@"wellbeing.movement", .name = "duration", .field = "wellbeing.movement.duration_ms", .kind = .duration, .bounds = at_least_one },
     .{ .section = .@"wellbeing.movement", .name = "during_reminder", .field = "wellbeing.movement.during_reminder", .kind = .set },
     .{ .section = .@"wellbeing.movement", .name = "animation", .field = "wellbeing.movement.animation" },
-    // The tracker's field: privacy is where users look for what Rex records.
+    // The tracker's field: privacy is where users look for what Sagara records.
     .{ .section = .@"wellbeing.privacy", .name = "track_foreground_apps", .field = "wellbeing.screen_time.track_foreground_apps" },
 
     .{ .section = .@"wellbeing.dashboard", .name = "timer_chart", .field = "wellbeing.dashboard.timer_chart" },
@@ -471,7 +471,7 @@ pub fn availableOn(index: KeyIndex, os: std.Target.Os.Tag) bool {
     };
 }
 
-/// `availableOn` for the system Rex is built for.
+/// `availableOn` for the system Sagara is built for.
 pub fn availableHere(index: KeyIndex) bool {
     return availableOn(index, builtin.os.tag);
 }
@@ -597,7 +597,7 @@ fn writeExpectedKey(comptime key: Key, w: *std.Io.Writer) std.Io.Writer.Error!vo
         .directory_path => try w.writeAll("a path to a directory"),
         .shell_argument => try w.writeAll("a program argument, one per line, or none"),
         .word_characters => try w.writeAll("printable ASCII characters, like \"-./~@\", or \"\""),
-        .text => try w.writeAll("text, like \"rex\""),
+        .text => try w.writeAll("text, like \"sagara\""),
     }
     if (key.null_keyword) |keyword| try w.print(", or {t}", .{keyword});
 }

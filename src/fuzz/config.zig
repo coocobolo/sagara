@@ -51,7 +51,7 @@ fn run(src: *Source) !void {
     var result = try Sema.apply(gpa, &tree, &config, .{
         .defaults = &test_config,
         .arena = arena.allocator(),
-        .dir = "/etc/rex",
+        .dir = "/etc/sagara",
         .home = if (src.chance("home", 1, 3)) "/home/user" else null,
     });
     defer result.deinit(gpa);
@@ -128,7 +128,7 @@ const seeds = [_][]const u8{
     "[font]\nfile = \"~/fonts/a \\\"b\\\".ttf\"\nweight = 350\nbold_weight = 700\nfile = rel/x.ttf\n",
     "# comment\r\n[fonts]\r\nsize = 1\r\n[terminal]\r\nx = 1\r\n[font]\r\nsise = 12\r\nsize = 0\r\nsize = 99999999999999999999\r\n",
     "\xEF\xBB\xBF[card]\ncorner_radius = 4.5\nborder_width = 1e3\nborder_style = subtle # c\ncolor = #ff0000\n[]\n= v\n[a] b\n",
-    "[window]\ntitle = rex\n[wellbeing]\neyesight_interval = 20m\nenabled = yes\n[scroll]\nstep_lines = 3\nwheel_lines =\n",
+    "[window]\ntitle = sagara\n[wellbeing]\neyesight_interval = 20m\nenabled = yes\n[scroll]\nstep_lines = 3\nwheel_lines =\n",
 };
 
 const regressions = [_][]const u8{};

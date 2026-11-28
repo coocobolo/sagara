@@ -1,4 +1,4 @@
-//! Rex configuration: the `Config` the app runs on, the built-in defaults,
+//! Sagara configuration: the `Config` the app runs on, the built-in defaults,
 //! and loading config files onto them (Tokenizer → Ast → Sema, layered by
 //! `Loaded`), with diagnostics and a reload watcher.
 

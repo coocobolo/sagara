@@ -1,6 +1,6 @@
 # Built-in fonts
 
-`zig build` installs these to `<prefix>/share/rex/fonts`, where Rex looks
+`zig build` installs these to `<prefix>/share/sagara/fonts`, where Sagara looks
 for faces the config leaves out (`src/config/builtin_font.zig`).
 `zig build check-fonts` requires each font's copyright (name-table ID 0)
 to be the first line of its OFL file.

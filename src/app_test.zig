@@ -6,20 +6,20 @@ const std = @import("std");
 const posix = std.posix;
 const system = posix.system;
 
-const rex = @import("root.zig");
+const sagara = @import("root.zig");
 const App = @import("App.zig");
 const KitOverlay = @import("KitOverlay.zig");
 const Modal = @import("Modal.zig");
 const Config = @import("config/Config.zig");
 const Loaded = @import("config/Loaded.zig");
 const overlay_config = @import("config/overlay.zig");
-const latency_trace = rex.driver.latency_trace;
+const latency_trace = sagara.driver.latency_trace;
 const alert_dialog = @import("kit/alert_dialog.zig");
 const Platform = @import("platform/Platform.zig");
 const Choice = @import("platform/root.zig").Choice;
 const Window = @import("platform/Window.zig");
 const Blur = @import("renderer/root.zig").Blur;
-const Theme = rex.terminal.Theme;
+const Theme = sagara.terminal.Theme;
 
 test "App: core struct size invariants" {
     const testing = std.testing;
@@ -55,16 +55,16 @@ test "Driver: single and threaded polymorphic dispatch" {
     const allocator = testing.allocator;
 
     var sv_single: [2]posix.fd_t = undefined;
-    try rex.termio.pipe.openSocketPair(&sv_single, .{ .NONBLOCK = true });
+    try sagara.termio.pipe.openSocketPair(&sv_single, .{ .NONBLOCK = true });
     defer _ = system.close(sv_single[1]);
-    const pty_single = rex.termio.pty.Posix{
+    const pty_single = sagara.termio.pty.Posix{
         .master = sv_single[0],
         .pid = -1,
         .stdout_read_fd = -1,
         .error_read_fd = -1,
     };
 
-    const driver_options: rex.driver.Options = .{ .theme = .default, .sync_output_timeout_ms = 150 };
+    const driver_options: sagara.driver.Options = .{ .theme = .default, .sync_output_timeout_ms = 150 };
     const single_driver: *App.SingleDriverType = try .create(allocator, testing.io, pty_single, driver_options);
     var driver_s: App.Driver = .{ .single = single_driver };
     defer driver_s.deinit();
@@ -74,9 +74,9 @@ test "Driver: single and threaded polymorphic dispatch" {
     _ = driver_s.getFrame();
 
     var sv_multi: [2]posix.fd_t = undefined;
-    try rex.termio.pipe.openSocketPair(&sv_multi, .{ .NONBLOCK = true });
+    try sagara.termio.pipe.openSocketPair(&sv_multi, .{ .NONBLOCK = true });
     defer _ = system.close(sv_multi[1]);
-    const pty_multi = rex.termio.pty.Posix{
+    const pty_multi = sagara.termio.pty.Posix{
         .master = sv_multi[0],
         .pid = -1,
         .stdout_read_fd = -1,
@@ -110,7 +110,7 @@ test "App: a config reload starts from the defaults, in its own arena" {
             .max_size = 96,
             .min_size = 6,
         },
-        .keymap = rex.input.default_keymap,
+        .keymap = sagara.input.default_keymap,
         .theme = Theme.default,
         .window = .default,
         .scroll = .{},
@@ -173,9 +173,9 @@ const ClipboardRig = struct {
         var win: Window = try app_platform.createWindow(.{ .width = 1, .height = 1, .title = "test" });
         errdefer win.deinit();
         var sv: [2]posix.fd_t = undefined;
-        try rex.termio.pipe.openSocketPair(&sv, .{ .NONBLOCK = true });
+        try sagara.termio.pipe.openSocketPair(&sv, .{ .NONBLOCK = true });
         errdefer _ = system.close(sv[1]);
-        const pty: rex.termio.pty.Posix = .{ .master = sv[0], .pid = -1, .stdout_read_fd = -1, .error_read_fd = -1 };
+        const pty: sagara.termio.pty.Posix = .{ .master = sv[0], .pid = -1, .stdout_read_fd = -1, .error_read_fd = -1 };
         var driver: App.Driver = .{ .single = try .create(std.testing.allocator, std.testing.io, pty, .{ .theme = .default, .sync_output_timeout_ms = 150 }) };
         errdefer driver.deinit();
         return .{
@@ -196,7 +196,7 @@ const ClipboardRig = struct {
     }
 
     /// The program writes `bytes`; returns the request the terminal made.
-    fn program(self: *ClipboardRig, bytes: []const u8) !rex.driver.ClipboardRequest {
+    fn program(self: *ClipboardRig, bytes: []const u8) !sagara.driver.ClipboardRequest {
         var done: usize = 0;
         var tries: usize = 0;
         while (tries < 10_000) : (tries += 1) {
