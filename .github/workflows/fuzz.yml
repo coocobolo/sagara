@@ -1,21 +1,30 @@
 name: fuzz
 
-# Short runs on every push, a long run nightly (GitHub runs `schedule`
-# only from the default branch). The corpus is cached per target so each
-# run continues from the last. A crash fails the job and uploads the
-# input as an artifact; to keep it, see the fuzzing section of
-# CONTRIBUTING.md.
+# Short runs on every push and PR, a long run nightly and a short
+# ReleaseSafe pass weekly (GitHub runs `schedule` only from the default
+# branch). The corpus is cached per target so each run continues from the
+# last, including a run that finds a crash. A crash fails the job and
+# uploads the input as an artifact; to keep it, see the fuzzing section
+# of CONTRIBUTING.md.
 
 on:
   push:
     branches: [master, develop]
+  pull_request:
+    branches: [master, develop]
   schedule:
-    - cron: "0 2 * * *" # 02:00 UTC
+    - cron: "0 2 * * *" # 02:00 UTC nightly, Debug
+    - cron: "0 4 * * 0" # 04:00 UTC Sunday, ReleaseSafe
   workflow_dispatch:
     inputs:
       minutes:
         description: "Fuzzing minutes per target"
         default: "60"
+      optimize:
+        description: "Zig optimization mode"
+        type: choice
+        options: [Debug, ReleaseSafe, ReleaseFast, ReleaseSmall]
+        default: Debug
 
 jobs:
   fuzz:
@@ -26,11 +35,14 @@ jobs:
       matrix:
         target: [config, parser, terminal, strings, utf8, grapheme, wcwidth]
     env:
-      # Fuzzing time per target: 2 minutes on push, an hour nightly. Runs
-      # per second differ widely between targets (grapheme did 50M runs in
-      # 13 minutes; five others did not finish 50M in 90), so the budget is
-      # time, not a run count.
-      MINUTES: ${{ github.event_name == 'push' && '2' || inputs.minutes || '60' }}
+      # Fuzzing time per target: 2 minutes on push and PR, an hour nightly,
+      # 10 minutes in the weekly ReleaseSafe pass. Runs per second differ
+      # widely between targets (grapheme did 50M runs in 13 minutes; five
+      # others did not finish 50M in 90), so the budget is time, not a run
+      # count. The two schedules are told apart by `github.event.schedule`;
+      # `workflow_dispatch` chooses both values through its inputs.
+      MINUTES: ${{ (github.event_name == 'push' || github.event_name == 'pull_request') && '2' || inputs.minutes || (github.event.schedule == '0 4 * * 0' && '10' || '60') }}
+      OPTIMIZE: ${{ inputs.optimize || (github.event.schedule == '0 4 * * 0' && 'ReleaseSafe' || 'Debug') }}
     steps:
       - uses: actions/checkout@v7
 
@@ -39,7 +51,8 @@ jobs:
       - uses: mlugg/setup-zig@v2.2.1
 
       - name: Restore corpus
-        uses: actions/cache@v6
+        id: corpus
+        uses: actions/cache/restore@v6
         with:
           path: .zig-cache/f
           key: fuzz-${{ matrix.target }}-${{ github.run_id }}
@@ -54,7 +67,7 @@ jobs:
       # Build and replay seeds and regressions first, so a build error
       # fails here and is not mistaken for a fuzzer crash.
       - name: Build and replay ${{ matrix.target }}
-        run: zig build fuzz-${{ matrix.target }} -Dllvm
+        run: zig build fuzz-${{ matrix.target }} -Dllvm -Doptimize="$OPTIMIZE"
 
       # Limited runs in chunks until the time is up. Each chunk ends on its
       # own, so nothing is killed: a killed run saves its current input as
@@ -71,7 +84,7 @@ jobs:
           runs=100000
           while [ "$(date +%s)" -lt "$deadline" ]; do
             start=$(date +%s)
-            zig build fuzz-${{ matrix.target }} -Dllvm --fuzz=$runs
+            zig build fuzz-${{ matrix.target }} -Dllvm -Doptimize="$OPTIMIZE" --fuzz=$runs
             if [ -e .zig-cache/f/crash ]; then
               echo "::error::fuzz-${{ matrix.target }} found a crash; the input is in the crash-${{ matrix.target }} artifact"
               exit 1
@@ -90,3 +103,18 @@ jobs:
           name: crash-${{ matrix.target }}
           path: .zig-cache/f/crash
           if-no-files-found: ignore
+
+      # The crash input is in the artifact above; never let the corpus
+      # cache carry it into another run.
+      - name: Drop crash from corpus
+        if: always()
+        run: rm -f .zig-cache/f/crash
+
+      # A failing fuzz job must still save what it learned. PR runs restore
+      # the corpus but do not write one, so fork PRs need no write access.
+      - name: Save corpus
+        if: always() && github.event_name != 'pull_request' && steps.corpus.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .zig-cache/f
+          key: ${{ steps.corpus.outputs.cache-primary-key }}

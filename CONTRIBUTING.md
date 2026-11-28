@@ -184,15 +184,17 @@ Inputs in `regressions` are raw fuzzer bytes, replayed as they are.
 Seeds are plain byte strings: `harness.fuzz` wraps each one as the
 target's first `chunk`, and `harness.seeded` mutates them.
 
-CI fuzzes every target too (`.github/workflows/fuzz.yml`): two
-minutes per target on each push and an hour nightly (GitHub runs the
-nightly only from the default branch, `develop`). It fuzzes in limited
-chunks of about three minutes until the time is up, because killing a
-run would save a false crash. The corpus
-is cached between runs: each run reloads the saved inputs, and only
-the coverage numbers start over when the code changes. The job fails
-when the fuzzer saves a crash file, and the input is uploaded as the
-`crash-<target>` artifact; promote it as above.
+CI fuzzes every target too (`.github/workflows/fuzz.yml`): two minutes
+per target on each push and pull request, an hour nightly, and ten
+minutes in a weekly ReleaseSafe pass (GitHub runs `schedule` only from
+the default branch, `develop`). A manual dispatch can choose the
+optimization mode with `optimize` and the budget with `minutes`. It
+fuzzes in limited chunks of about three minutes until the time is up,
+because killing a run would save a false crash. The corpus is cached
+between runs, including runs that fail on a crash: the crash file is
+removed before the save and uploaded as `crash-<target>`; promote it as
+above. Pull requests restore the corpus but do not save one. Only the
+coverage numbers start over when the code changes.
 
 To add a target, create `src/fuzz/<name>.zig` with a `run(*Source)`
 function and the two tests (`fuzz <name>` and
