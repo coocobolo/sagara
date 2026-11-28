@@ -88,6 +88,8 @@ comptime {
 pub const Saved = struct {
     row: u16 = 0,
     col: u16 = 0,
+    /// Pending wrap (DEC STD 070's Last Column Flag) saved by DECSC.
+    wrap_pending: bool = false,
     origin: bool = false,
     /// The pen's attributes and colors. Not its style IDs: they may be
     /// stale by DECRC, which interns the colors again.
@@ -101,7 +103,7 @@ pub const Saved = struct {
 };
 
 comptime {
-    std.debug.assert(24 == @sizeOf(Saved));
+    std.debug.assert(28 == @sizeOf(Saved));
 }
 
 test "Cursor: position and style shape" {
@@ -120,5 +122,5 @@ test "Cursor: position and style shape" {
     const saved = Saved{};
     try std.testing.expectEqual(0, saved.row);
     try std.testing.expectEqual(0, saved.col);
-    try std.testing.expectEqual(24, @sizeOf(Saved));
+    try std.testing.expectEqual(28, @sizeOf(Saved));
 }

@@ -4121,7 +4121,7 @@ test "saveCursor/restoreCursor: charset state restored" {
     try testing.expectEqual(@as(u2, 1), s.cursor.charset.gl);
 }
 
-test "saveCursor/restoreCursor: wrap_pending cleared on restore" {
+test "DECRC restores a pending wrap saved by DECSC" {
     const alloc = testing.allocator;
     var s = try altScreen(alloc);
     defer s.deinit(alloc);
@@ -4130,10 +4130,23 @@ test "saveCursor/restoreCursor: wrap_pending cleared on restore" {
     s.cursor.col = 5;
     s.cursor.wrap_pending = true;
     s.saveCursor();
+    s.cursor.wrap_pending = false;
 
     s.restoreCursor();
 
-    // wrap_pending is intentionally discarded on restore
+    try testing.expect(s.cursor.wrap_pending);
+}
+
+test "DECRC cancels a pending wrap when DECSC saved none" {
+    const alloc = testing.allocator;
+    var s = try altScreen(alloc);
+    defer s.deinit(alloc);
+
+    s.saveCursor();
+    s.cursor.wrap_pending = true;
+
+    s.restoreCursor();
+
     try testing.expect(!s.cursor.wrap_pending);
 }
 

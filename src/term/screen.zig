@@ -2594,8 +2594,8 @@ pub fn Screen(comptime option: Option) type {
         /// Save cursor state (DECSC / ESC 7).
         ///
         /// Saves the full cursor state: position, SGR attributes, charset state,
-        /// and origin mode. Does NOT save cursor_color, wrap_pending, cursor state
-        /// per DECSC semantics.
+        /// origin mode and pending wrap (DEC STD 070 §D.6.1). Does NOT save
+        /// cursor_color or the cursor's visual style.
         ///
         /// Does not bump generation: saving the cursor changes no visible state.
         pub fn saveCursor(self: *Self) void {
@@ -2606,26 +2606,19 @@ pub fn Screen(comptime option: Option) type {
                 .colors = self.cursor.attr.colors,
                 .origin = self.cursor.origin,
                 .charset = self.cursor.charset,
+                .wrap_pending = self.cursor.wrap_pending,
                 .saved = true,
-                // wrap_pending intentionally NOT saved per DECSC spec
             };
         }
 
         /// Restore cursor state (DECRC / ESC 8).
         ///
-        /// Restores the cursor saved by the last `saveCursor`. If `saveCursor` was
-        /// never called, restores the default cursor (row=0, col=0, default attrs).
-        ///
-        /// After restore:
-        ///   - Position is clamped to the current active area in case the terminal
-        ///     was resized since the save.
-        ///   - `wrap_pending` is cleared. The saved wrap state is intentionally
-        ///     discarded: restoring a pending wrap would cause the next character
-        ///     to wrap before writing, which is almost never the intended behavior.
-        ///   - `origin_mode` is restored from the saved state, so row/col are
-        ///     interpreted in the same coordinate space they were saved in.
-        ///
-        /// Marks the old and new cursor rows dirty and bumps generation.
+        /// Restores the cursor saved by the last `saveCursor`, or the default
+        /// cursor when none was saved. Position is clamped to the current active
+        /// area after a resize and to the current scroll region under DECOM.
+        /// Origin mode and pending wrap come from the saved state, so restoring
+        /// a state without a pending wrap cancels the current one. Marks the old
+        /// and new cursor rows dirty and bumps generation.
         pub fn restoreCursor(self: *Self) void {
             // Mark the current cursor row dirty before moving (cursor indicator leaves).
             if (self.active_rows > 0) self.dirty_rows.set(self.cursor.row);
@@ -2639,8 +2632,6 @@ pub fn Screen(comptime option: Option) type {
             self.cursor.attr.colors = self.saved_cursor.colors;
             self.internPen();
             self.cursor.charset = self.saved_cursor.charset;
-            // wrap_pending always cleared on restore, see doc comment.
-            self.cursor.wrap_pending = false;
 
             // Clamp to the current active area, which may have been resized
             // since the save, and under DECOM to the current scroll region,
@@ -2650,6 +2641,7 @@ pub fn Screen(comptime option: Option) type {
             if (self.cursor.origin) {
                 self.cursor.row = std.math.clamp(self.cursor.row, self.scroll_top, self.scroll_bottom);
             }
+            self.cursor.wrap_pending = self.saved_cursor.wrap_pending;
 
             // Mark the new cursor row dirty (cursor indicator arrives).
             if (self.active_rows > 0) self.dirty_rows.set(self.cursor.row);
