@@ -243,7 +243,7 @@ pub fn Driver(comptime option: Option) type {
                 .{ .fd = self.input_queue.pollFd(), .events = system.POLL.IN, .revents = 0 },
             };
 
-            var read_buffer: [64 * 1024]u8 align(64) = undefined;
+            var read_buffer: [read_chunk]u8 align(64) = undefined;
             // Awake-clock time until which turns use `echo_budget`; see
             // `readBudget`. 0 (or any past time) means no window.
             var echo_deadline_ns: u64 = 0;
