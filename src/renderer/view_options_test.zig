@@ -2,6 +2,9 @@ const std = @import("std");
 const testing = std.testing;
 
 const Config = @import("../config/Config.zig");
+const decoration_section = @import("../config/decoration.zig");
+const config_default = @import("../config/default.zig").default;
+const hyperlink = @import("../config/hyperlink.zig");
 const Cursor = @import("Cursor.zig");
 const Scrollbar = @import("Scrollbar.zig");
 const Selection = @import("Selection.zig");
@@ -88,4 +91,31 @@ test "view_options.scrollbar: maps Config.Scrollbar onto Scrollbar.Option" {
     try testing.expectApproxEqAbs(@as(f32, 0.65), mapped.thumb_color[3], 1e-6);
     try testing.expectApproxEqAbs(@as(f32, 128.0 / 255.0), mapped.thumb_hover_color[0], 1e-6);
     try testing.expectApproxEqAbs(@as(f32, 0.9), mapped.thumb_hover_color[3], 1e-6);
+}
+
+test "view_options.decoration: one value carries config into both consumers" {
+    var cfg = config_default;
+    cfg.decoration.skip_ink = false;
+    cfg.decoration.order = .under_text;
+    cfg.decoration.alpha = 0.5;
+    cfg.decoration.underline_offset_px = 2;
+    cfg.decoration.double_gap_px = 3;
+    cfg.decoration.phase = .run;
+    cfg.decoration.underline_color = .{ .r = 1, .g = 2, .b = 3 };
+    cfg.decoration.strikethrough_color = .{ .r = 4, .g = 5, .b = 6 };
+    cfg.hyperlink.underline = .hover;
+    cfg.hyperlink.underline_color = .{ .r = 7, .g = 8, .b = 9 };
+
+    const option = view_options.decoration(&cfg);
+    try testing.expect(!option.skip_ink.enabled);
+    try testing.expectEqual(decoration_section.Order.under_text, option.order);
+    try testing.expectEqual(@as(f32, 0.5), option.alpha);
+    try testing.expectEqual(@as(f32, 2), option.underline.offset);
+    try testing.expectEqual(@as(f32, 3), option.double_gap.?);
+    try testing.expectEqual(decoration_section.Phase.run, option.phase);
+    try testing.expectEqual([3]u8{ 1, 2, 3 }, option.color.underline.?);
+    try testing.expectEqual([3]u8{ 4, 5, 6 }, option.color.strikethrough.?);
+    try testing.expectEqual(@as(?[3]u8, null), option.color.overline);
+    try testing.expectEqual(hyperlink.UnderlineVisibility.hover, option.link.underline);
+    try testing.expectEqual([3]u8{ 7, 8, 9 }, option.link.color.?);
 }

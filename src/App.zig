@@ -31,7 +31,6 @@ const alert_dialog = @import("kit/alert_dialog.zig");
 const unicode = sagara.unicode;
 
 const renderer_mod = sagara.renderer;
-const decoration_config = @import("renderer/decoration_config.zig");
 const view_options = @import("renderer/view_options.zig");
 const Atlas = renderer_mod.Atlas;
 const Window = @import("platform/Window.zig");
@@ -368,7 +367,7 @@ pub fn init(
     var atlas: Atlas = try .init(gpa, .{});
     errdefer atlas.deinit();
 
-    const decoration_option = decoration_config.build(&active_config);
+    const decoration_option = view_options.decoration(&active_config);
     var frame_builder: FrameBuilderType = try .init(gpa, .{
         .dim_alpha = active_config.window.dim_alpha,
         .decoration = decoration_option,
@@ -1744,7 +1743,7 @@ pub fn reloadConfig(self: *App) void {
     self.applyEffects(.of(.renderer_dirty));
 
     self.frame_builder.dim_alpha = renderer_mod.Frame.alphaByte(self.config.window.dim_alpha);
-    const decoration_option = decoration_config.build(&self.config);
+    const decoration_option = view_options.decoration(&self.config);
     self.frame_builder.decoration = decoration_option;
     self.renderer.setDecoration(decoration_option, self.rasterizer.metrics);
 
