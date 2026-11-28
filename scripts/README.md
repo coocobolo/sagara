@@ -9,6 +9,7 @@ the benchmark binary itself is `zig-out/bin/benchmark` (sources in `bench/`).
 | `perf-compare.sh` | compare any two `.jsonl` result files |
 | `perf-md.sh` | generate a markdown table from a blessed baseline |
 | `perf-gui.sh` | measure a running Rex (X11): idle CPU and wakeups, output throughput, memory growth from pastes and font changes |
+| `bench-scroll-e2e.sh` | end-to-end PTY + terminal scrolling benchmark with `ONLCR` disabled and `DSR` sync (run inside any live terminal) |
 | `latency-report.sh` | median, p95, p99 and max per stage from a `-Dtrace-latency` trace (`LATENCY_KEYS=N perf-gui.sh` runs one) |
 
 Requirements: `perf`, `zig`, `taskset`, `awk`. `jq` is needed by `perf-compare.sh` and `perf-md.sh`.
