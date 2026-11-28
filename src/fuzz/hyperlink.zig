@@ -109,6 +109,9 @@ const seeds = [_][]const u8{
     "file:///\x1b\\",
     "ftp://blocked\x1b\\",
     "https://\xff\xfe\x1b\\",
+    // With the prepended scheme and colon this lands at or just over the
+    // 1024-byte table limit, depending on the scheme the fuzzer picks.
+    "u" ** 1018,
 };
 
 const regressions = [_][]const u8{
