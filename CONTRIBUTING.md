@@ -2,7 +2,7 @@
 
 ## Development setup
 
-Rex builds on Linux with Zig 0.16.0 (`minimum_zig_version` in
+Sagara builds on Linux with Zig 0.16.0 (`minimum_zig_version` in
 `build.zig.zon`) and glibc 2.34 or later; `dlopen` and `pthread_*` are
 part of libc from 2.34 on, and `build.zig` stops with a message on an
 older glibc. GLFW and FreeType come from `build.zig.zon` and GLAD is
@@ -29,18 +29,18 @@ No X11, Wayland, GL or EGL library is linked: GLFW loads them at
 runtime, and so does the bell (libX11). A release build depends on
 libpng, libm and libc only; Debug builds also keep zlib.
 
-Running Rex needs an X11 or Wayland session and an OpenGL 3.3 core
+Running Sagara needs an X11 or Wayland session and an OpenGL 3.3 core
 driver. On Wayland it runs natively;
 `window.platform = auto|wayland|x11` in the config overrides the
 choice (ADR 0001). `zig build` installs Google Sans Code and Noto
-Color Emoji under `share/rex/fonts`, beside `bin/rex`. An omitted
+Color Emoji under `share/sagara/fonts`, beside `bin/sagara`. An omitted
 `font.file`, `italic_file`, or `emoji_file` uses those faces. A path
 or `none` in the config stays as written. With the faces missing and
-`font.file` unset, Rex stops at startup. Missing fallbacks are skipped.
+`font.file` unset, Sagara stops at startup. Missing fallbacks are skipped.
 
 ### macOS (experimental)
 
-Rex also builds on macOS with the Xcode command-line tools and
+Sagara also builds on macOS with the Xcode command-line tools and
 Homebrew's libpng (`brew install libpng pkgconf`; zlib comes with the
 SDK). GLFW's Cocoa backend is built from source and links Cocoa, IOKit,
 QuartzCore and CoreFoundation; `window.platform = auto` picks it. CI
@@ -52,7 +52,7 @@ not run on a real Mac yet.
 Not on macOS yet: live config reload (the watcher uses inotify), the
 audible bell (X11 only), the foreground program's name in the quit
 dialog and in wellbeing (both read `/proc`), and a new window opening
-in the shell's directory (it opens in Rex's own).
+in the shell's directory (it opens in Sagara's own).
 
 ## Code style
 

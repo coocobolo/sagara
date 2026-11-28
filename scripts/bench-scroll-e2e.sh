@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """End-to-end PTY + terminal scrolling benchmark without Linux n_tty ONLCR overhead.
 
-Run inside a live terminal window (Rex, Alacritty, Foot, Ghostty, Kitty, etc.):
+Run inside a live terminal window (Sagara, Alacritty, Foot, Ghostty, Kitty, etc.):
     scripts/bench-scroll-e2e.sh [--samples 20] [--mib 1] [--filter NAME]
 
 Temporarily disables ONLCR (and ICANON/ECHO for DSR sync) on the controlling

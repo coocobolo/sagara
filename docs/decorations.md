@@ -1,6 +1,6 @@
-# Text decorations in Rex
+# Text decorations in Sagara
 
-Rex draws underlines, strikethroughs and overlines from SGR 4, 9 and 53, plus
+Sagara draws underlines, strikethroughs and overlines from SGR 4, 9 and 53, plus
 the underline it adds to [OSC 8 links](hyperlinks.md) when `underline = always`.
 A program can request any of them:
 
@@ -15,7 +15,7 @@ is underlined, which style it uses and when the target tooltip appears stay in
 sections feed one effective option, so the frame builder and the renderer draw
 the same lines — changing a key cannot make the two disagree (ADR 0014).
 
-Run `rex config defaults` to see every key with its documented default. All
+Run `sagara config defaults` to see every key with its documented default. All
 defaults reproduce the original rendering. Changing a key with a live config
 reload takes effect on the next frame.
 

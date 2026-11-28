@@ -1,30 +1,30 @@
 #!/usr/bin/env bash
-# Measures a running Rex: idle CPU and wakeups, end-to-end output
+# Measures a running Sagara: idle CPU and wakeups, end-to-end output
 # throughput, and memory growth from pastes and font-size changes.
 #
 # Usage:
 #   perf-gui.sh [ReleaseSafe|ReleaseFast|Debug]      (default ReleaseSafe)
 #
-# Debug builds check the allocator: with CLEAN_EXIT=1 Rex exits normally
+# Debug builds check the allocator: with CLEAN_EXIT=1 Sagara exits normally
 # and reports leaks and invalid frees in its log, summarized at the end.
 #
 # Needs an X11 session and: xdotool, xclip, pidstat, bc, base64.
 #
-# Rex windows open on the current display and receive Rex's own
+# Sagara windows open on the current display and receive Sagara's own
 # shortcuts as synthetic key presses (paste, font size), so don't touch
 # the keyboard, mouse or clipboard while it runs.
 #
-# Safety. Nothing is ever typed into a shell. Each Rex runs with its own
-# temporary HOME, so neither Rex nor bash reads or writes the user's
-# config, history or Rex state. That HOME's .bashrc replaces the shell
+# Safety. Nothing is ever typed into a shell. Each Sagara runs with its own
+# temporary HOME, so neither Sagara nor bash reads or writes the user's
+# config, history or Sagara state. That HOME's .bashrc replaces the shell
 # with `cat > /dev/null` before any prompt appears, and the script checks
-# in /proc that Rex's child really is that `cat` before it sends any key;
+# in /proc that Sagara's child really is that `cat` before it sends any key;
 # pasted data can therefore never reach a shell. The clipboard is saved
 # and restored, and every window this script opens is closed on exit.
 #
 # Environment:
 #   FONT           optional variable font file. Set, the sandbox config sets
-#                  `[font] file` to it. Omitted, Rex uses the faces installed
+#                  `[font] file` to it. Omitted, Sagara uses the faces installed
 #                  next to the executable
 #   FONT_CONF      a config fragment appended to the sandbox config, such as
 #                  `[font]` fallback lines; its keys override the defaults.
@@ -38,7 +38,7 @@
 #   PASTE_VERIFY   1: the sink writes to a file instead of /dev/null, and the
 #                  pasted bytes are checked against the expected data
 #   RELOADS        config reloads (SIGHUP) after the font changes (default 0)
-#   CLEAN_EXIT     1: end each Rex by ending its child, so it exits normally
+#   CLEAN_EXIT     1: end each Sagara by ending its child, so it exits normally
 #                  and runs its cleanup, instead of being killed (default 0)
 #   SKIP_THROUGHPUT 1: skip the throughput instance (default 0)
 #   LATENCY_KEYS   N > 0: run only the input latency measurement, N keys per
@@ -48,13 +48,13 @@
 #   LATENCY_LOAD   1: also measure while output streams into the terminal
 #                  (default 1)
 #
-# Latency mode. Rex's child is the same `cat` sink, with the tty in
+# Latency mode. Sagara's child is the same `cat` sink, with the tty in
 # canonical mode and echo on, so the kernel echoes each typed key and no
 # shell takes part in the round trip. Keys go out in batches of 15 `a`
 # and a Return (which ends the kernel's line before its 4095-byte limit),
-# and the script checks before each batch that Rex's window has the
-# keyboard focus. Rex is always ended through its child so it exits
-# normally and writes its trace. In a Wayland session Rex runs on X11
+# and the script checks before each batch that Sagara's window has the
+# keyboard focus. Sagara is always ended through its child so it exits
+# normally and writes its trace. In a Wayland session Sagara runs on X11
 # through XWayland, so that path is what gets measured. The trace stamps
 # `echoed` on the pty read that contains the key's first byte (`a` is
 # 0x61, Return is 0x0d). The load line is the plain text with `a`
@@ -63,7 +63,7 @@
 #
 # Output: perf-results/runs/gui-<ts>_<sha>[-dirty]_<mode>/
 #   result.txt   the numbers below
-#   rex-*.log    Rex's own log for each instance
+#   sagara-*.log    Sagara's own log for each instance
 set -Eeuo pipefail
 
 mode="${1:-ReleaseSafe}"
@@ -91,7 +91,7 @@ if [ -n "$font" ]; then
 fi
 [ -z "$font_conf" ] || [ -f "$font_conf" ] || die "FONT_CONF: no such file: $font_conf"
 
-# Latency mode also runs in a Wayland session, with Rex on XWayland.
+# Latency mode also runs in a Wayland session, with Sagara on XWayland.
 platform=x11
 case "${XDG_SESSION_TYPE:-}" in
 x11) ;;
@@ -101,7 +101,7 @@ esac
 
 # One run at a time, across all checkouts: two runs would fight over the
 # keyboard focus and the CPU, and both would report wrong numbers.
-exec 9> "${XDG_RUNTIME_DIR:-/tmp}/rex-perf-gui.lock"
+exec 9> "${XDG_RUNTIME_DIR:-/tmp}/sagara-perf-gui.lock"
 flock -n 9 || die "another perf-gui.sh run is active"
 
 for tool in xdotool xclip pidstat bc base64 flock; do
@@ -126,10 +126,10 @@ say() { echo "$*" | tee -a "$result"; }
 sandbox="$out/home"
 mkdir -p "$sandbox"
 sink_target=/dev/null
-# State the EXIT trap cleans up. `sink` is Rex's child: it must be killed
-# too, because Rex leaks its pty master into the child (a known Rex bug),
-# so the pty never hangs up and the child would outlive Rex.
-rex=""
+# State the EXIT trap cleans up. `sink` is Sagara's child: it must be killed
+# too, because Sagara leaks its pty master into the child (a known Sagara bug),
+# so the pty never hangs up and the child would outlive Sagara.
+sagara=""
 sink=""
 loader=""
 clipboard_saved=0
@@ -146,7 +146,7 @@ stop_loader() {
 
 cleanup() {
     stop_loader
-    [ -z "$rex" ] || kill "$rex" 2>/dev/null || true
+    [ -z "$sagara" ] || kill "$sagara" 2>/dev/null || true
     [ -z "$sink" ] || kill "$sink" 2>/dev/null || true
     if [ "$clipboard_saved" = 1 ]; then
         # xclip stays running to serve the clipboard: detach it from our
@@ -170,9 +170,9 @@ fi
 
 # A real config file in the sandbox, so startup and reloads go through the
 # config loading path (keymap merging and the rest), not only the defaults.
-mkdir -p "$sandbox/.config/rex"
-sandbox_config="$sandbox/.config/rex/config"
-"$prefix/bin/rex" config defaults > "$sandbox_config"
+mkdir -p "$sandbox/.config/sagara"
+sandbox_config="$sandbox/.config/sagara/config"
+"$prefix/bin/sagara" config defaults > "$sandbox_config"
 if [ -n "$font" ]; then
     font_quoted=${font//\\/\\\\}
     font_quoted=${font_quoted//\"/\\\"}
@@ -182,7 +182,7 @@ if [ -n "$font_conf" ]; then
     printf '\n' >> "$sandbox_config"
     cat "$font_conf" >> "$sandbox_config"
 fi
-"$prefix/bin/rex" config validate "$sandbox_config" > "$out/config-validate.txt" ||
+"$prefix/bin/sagara" config validate "$sandbox_config" > "$out/config-validate.txt" ||
     die "the sandbox config has errors, see $out/config-validate.txt"
 if [ "$platform" = xwayland ]; then
     sed -i 's/^platform = auto$/platform = x11/' "$sandbox_config"
@@ -204,33 +204,33 @@ fi
 
 rss_kb() { awk '/^VmRSS/{print $2}' "/proc/$1/status"; }
 
-# Fails unless Rex's only child is `cat` reading the pty and writing to the
+# Fails unless Sagara's only child is `cat` reading the pty and writing to the
 # sink target. Called before any key is sent.
 assert_sink() {
     local children child
-    children=$(pgrep -P "$rex" || true)
-    [ "$(wc -w <<< "$children")" = 1 ] || die "rex $rex has children '$children', expected one cat"
+    children=$(pgrep -P "$sagara" || true)
+    [ "$(wc -w <<< "$children")" = 1 ] || die "sagara $sagara has children '$children', expected one cat"
     child=$children
-    [ "$(cat "/proc/$child/comm")" = cat ] || die "rex child $child is $(cat "/proc/$child/comm"), not cat"
-    [ "$(readlink "/proc/$child/fd/1")" = "$sink_target" ] || die "rex child $child doesn't write to $sink_target"
-    [[ "$(readlink "/proc/$child/fd/0")" == /dev/pts/* ]] || die "rex child $child doesn't read a pty"
+    [ "$(cat "/proc/$child/comm")" = cat ] || die "sagara child $child is $(cat "/proc/$child/comm"), not cat"
+    [ "$(readlink "/proc/$child/fd/1")" = "$sink_target" ] || die "sagara child $child doesn't write to $sink_target"
+    [[ "$(readlink "/proc/$child/fd/0")" == /dev/pts/* ]] || die "sagara child $child doesn't read a pty"
 }
 
-# Starts Rex in the sandbox with its sink writing to $2 and the tty set up
-# with `stty $3`, waits for the sink and the window. Sets rex, pts, win and
+# Starts Sagara in the sandbox with its sink writing to $2 and the tty set up
+# with `stty $3`, waits for the sink and the window. Sets sagara, pts, win and
 # sink_target.
 launch() {
-    local log="$out/rex-$1.log" i child
+    local log="$out/sagara-$1.log" i child
     sink_target=$2
     printf 'HISTFILE=/dev/null\nstty %s\nexec cat > %q\n' "$3" "$sink_target" > "$sandbox/.bashrc"
-    # 9>&-: Rex and everything it starts must not inherit the lock.
-    # SHELL: Rex starts $SHELL, and only bash reads the sink .bashrc.
+    # 9>&-: Sagara and everything it starts must not inherit the lock.
+    # SHELL: Sagara starts $SHELL, and only bash reads the sink .bashrc.
     env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME \
-        HOME="$sandbox" SHELL=/bin/bash "${launch_env[@]}" "$prefix/bin/rex" > "$log" 2>&1 9>&- &
-    rex=$!
+        HOME="$sandbox" SHELL=/bin/bash "${launch_env[@]}" "$prefix/bin/sagara" > "$log" 2>&1 9>&- &
+    sagara=$!
     pts=""
     for i in $(seq 100); do
-        child=$(pgrep -P "$rex" || true)
+        child=$(pgrep -P "$sagara" || true)
         if [ -n "$child" ] && [ "$(cat "/proc/$child/comm" 2>/dev/null)" = cat ]; then
             pts=$(readlink "/proc/$child/fd/0" || true)
             break
@@ -240,36 +240,36 @@ launch() {
     assert_sink
     sink=$child
     # Descriptors the child got beyond stdin, stdout and stderr: anything
-    # here leaked from Rex (or from whatever started Rex).
+    # here leaked from Sagara (or from whatever started Sagara).
     local extra
     extra=$(find "/proc/$child/fd" -mindepth 1 -maxdepth 1 ! -name 0 ! -name 1 ! -name 2 -printf '%l ' 2>/dev/null || true)
     say "sink_extra_fds=$(wc -w <<< "$extra")${extra:+ ($extra)}"
-    win=$(timeout 10 xdotool search --sync --pid "$rex" | head -1) || die "rex $rex has no window"
+    win=$(timeout 10 xdotool search --sync --pid "$sagara" | head -1) || die "sagara $sagara has no window"
     sleep 2 # startup settles: glyph warmup, first frames
-    # The GLX vendor library Rex loaded, e.g. libGLX_nvidia or libGLX_mesa
+    # The GLX vendor library Sagara loaded, e.g. libGLX_nvidia or libGLX_mesa
     # (selectable with __GLX_VENDOR_LIBRARY_NAME).
-    say "glx_vendor=$(grep -o 'libGLX_[a-z]*' "/proc/$rex/maps" | sort -u | tr '\n' ' ')"
+    say "glx_vendor=$(grep -o 'libGLX_[a-z]*' "/proc/$sagara/maps" | sort -u | tr '\n' ' ')"
 }
 
 stop() {
     local status=killed i
     if [ "$clean_exit" = 1 ]; then
-        # Ending the child makes Rex leave its loop and run its cleanup
+        # Ending the child makes Sagara leave its loop and run its cleanup
         # (and, in Debug, the allocator's leak check) as on a normal exit.
         kill "$sink" 2>/dev/null || true
         for i in $(seq 150); do # up to 15 s
-            kill -0 "$rex" 2>/dev/null || { status=clean; break; }
+            kill -0 "$sagara" 2>/dev/null || { status=clean; break; }
             sleep 0.1
         done
     fi
     if [ "$status" = clean ]; then
         local code=0
-        wait "$rex" 2>/dev/null || code=$?
+        wait "$sagara" 2>/dev/null || code=$?
         status="clean, exit code $code"
     else
-        kill "$rex"
-        wait "$rex" 2>/dev/null || true
-        # Rex is gone, so its pty should hang up and the child exit by
+        kill "$sagara"
+        wait "$sagara" 2>/dev/null || true
+        # Sagara is gone, so its pty should hang up and the child exit by
         # itself. A child that still holds the pty master never sees that.
         local survived=yes
         for i in $(seq 20); do # up to 2 s
@@ -279,19 +279,19 @@ stop() {
         say "sink_survived_rex=$survived"
     fi
     kill "$sink" 2>/dev/null || true
-    say "rex_exit=$status"
-    rex=""
+    say "sagara_exit=$status"
+    sagara=""
     sink=""
 }
 
-# Counts the allocator's reports in a Rex log (Debug builds only).
+# Counts the allocator's reports in a Sagara log (Debug builds only).
 allocator_report() {
-    local log="$out/rex-$1.log"
+    local log="$out/sagara-$1.log"
     say "leaks_reported=$(grep -c 'leaked:' "$log" || true) invalid_frees=$(grep -cE 'Double free detected|does not match free' "$log" || true) panics=$(grep -c 'panic' "$log" || true)"
 }
 
-# Sends Rex shortcuts to Rex's window through XTEST, as real key presses.
-# Rex handles these itself; none of them produces input for the pty.
+# Sends Sagara shortcuts to Sagara's window through XTEST, as real key presses.
+# Sagara handles these itself; none of them produces input for the pty.
 keys() {
     assert_sink
     xdotool windowactivate --sync "$win"
@@ -300,16 +300,16 @@ keys() {
 
 say "== perf-gui $mode @ $sha, $(date -Iseconds) =="
 
-# Types LATENCY_KEYS keys into a traced Rex and summarizes its trace.
+# Types LATENCY_KEYS keys into a traced Sagara and summarizes its trace.
 # $1 is the scenario: quiet, or loaded (output streams in meanwhile).
 latency_run() {
     local csv="$out/latency-$1.csv" sent=0 batch i keys_arg
-    launch_env=("REX_LATENCY_TRACE=$csv")
+    launch_env=("SAGARA_LATENCY_TRACE=$csv")
     launch "latency-$1" /dev/null "sane echo"
     launch_env=()
     if [ "$1" = loaded ]; then
         # One process, so stopping it leaves nothing behind: 76-column
-        # lines, as fast as Rex takes them. `a` and CR are the traced
+        # lines, as fast as Sagara takes them. `a` and CR are the traced
         # keys' first bytes, so neither may appear in this stream.
         local line
         line=$(head -1 "$plain" | tr 'a' 'b')
@@ -328,7 +328,7 @@ latency_run() {
         for ((i = 1; i < batch; i++)); do keys_arg+="a "; done
         assert_sink
         xdotool windowactivate --sync "$win"
-        [ "$(xdotool getactivewindow)" = "$win" ] || die "Rex's window lost the keyboard focus; stopped typing"
+        [ "$(xdotool getactivewindow)" = "$win" ] || die "Sagara's window lost the keyboard focus; stopped typing"
         # shellcheck disable=SC2086 # keys_arg is a list of key names
         xdotool key --clearmodifiers --delay "$latency_interval_ms" $keys_arg Return
         sent=$((sent + batch))
@@ -336,7 +336,7 @@ latency_run() {
     sleep 1
     stop_loader
     clean_exit=1 stop
-    [ -s "$csv" ] || die "Rex wrote no latency trace to $csv; see $out/rex-latency-$1.log"
+    [ -s "$csv" ] || die "Sagara wrote no latency trace to $csv; see $out/sagara-latency-$1.log"
     scripts/latency-report.sh "$csv" | tee -a "$result"
 }
 
@@ -358,10 +358,10 @@ if [ "$paste_verify" = 1 ]; then
 else
     launch session /dev/null "raw -echo"
 fi
-say "rss_start_kb=$(rss_kb "$rex")"
+say "rss_start_kb=$(rss_kb "$sagara")"
 
 say "-- idle ${idle_seconds}s"
-pidstat -u -w -p "$rex" "$idle_seconds" 1 | awk '
+pidstat -u -w -p "$sagara" "$idle_seconds" 1 | awk '
     /^Average/ && /%CPU/   {cpu_col = 0; for (i = 1; i <= NF; i++) if ($i == "%CPU") cpu_col = i; next}
     /^Average/ && /cswch/  {next}
     /^Average/ && cpu_col  {printf "idle_cpu_pct=%s\n", $cpu_col; cpu_col = 0; next}
@@ -370,17 +370,17 @@ pidstat -u -w -p "$rex" "$idle_seconds" 1 | awk '
 
 say "-- pastes"
 xclip -selection clipboard -i < "$paste_data" >/dev/null 2>&1 9>&-
-rss_before=$(rss_kb "$rex")
+rss_before=$(rss_kb "$sagara")
 for i in $(seq "$pastes"); do
     keys ctrl+shift+v
     sleep 0.5
 done
 sleep 1
-rss_after=$(rss_kb "$rex")
+rss_after=$(rss_kb "$sagara")
 say "paste_rss_before_kb=$rss_before paste_rss_after_kb=$rss_after paste_rss_growth_kb=$((rss_after - rss_before))"
 # Old drivers log "failed to write"; since the outbound queue, a refused
 # write logs "dropping".
-say "paste_write_errors=$(grep -cE 'failed to write|dropping' "$out/rex-session.log" || true)"
+say "paste_write_errors=$(grep -cE 'failed to write|dropping' "$out/sagara-session.log" || true)"
 if [ "$paste_verify" = 1 ]; then
     expected_size=$((pastes * $(stat -c %s "$paste_data")))
     for i in $(seq 100); do # up to 10 s for the last bytes to arrive
@@ -394,29 +394,29 @@ if [ "$paste_verify" = 1 ]; then
 fi
 
 say "-- font changes"
-rss_before=$(rss_kb "$rex")
+rss_before=$(rss_kb "$sagara")
 for i in $(seq "$font_cycles"); do
     keys ctrl+equal ctrl+equal ctrl+equal ctrl+equal ctrl+equal \
         ctrl+minus ctrl+minus ctrl+minus ctrl+minus ctrl+minus
     if [ "$font_sample_every" -gt 0 ] && [ $((i % font_sample_every)) = 0 ]; then
-        say "font_rss cycle=$i changes=$((i * 10)) kb=$(rss_kb "$rex")"
+        say "font_rss cycle=$i changes=$((i * 10)) kb=$(rss_kb "$sagara")"
     fi
 done
 keys ctrl+0
 sleep 1
-rss_after=$(rss_kb "$rex")
+rss_after=$(rss_kb "$sagara")
 say "font_rss_before_kb=$rss_before font_rss_after_kb=$rss_after font_rss_growth_kb=$((rss_after - rss_before))"
-say "font_changes_logged=$(grep -c 'cell=' "$out/rex-session.log" || true)"
+say "font_changes_logged=$(grep -c 'cell=' "$out/sagara-session.log" || true)"
 
 if [ "$reloads" -gt 0 ]; then
     say "-- config reloads"
-    rss_before=$(rss_kb "$rex")
+    rss_before=$(rss_kb "$sagara")
     for i in $(seq "$reloads"); do
-        kill -HUP "$rex"
+        kill -HUP "$sagara"
         sleep 0.3
     done
     sleep 1
-    rss_after=$(rss_kb "$rex")
+    rss_after=$(rss_kb "$sagara")
     say "reload_rss_before_kb=$rss_before reload_rss_after_kb=$rss_after reload_rss_growth_kb=$((rss_after - rss_before))"
 fi
 stop
@@ -427,7 +427,7 @@ if [ "$skip_throughput" = 1 ]; then
     exit 0
 fi
 
-# Instance 2: end-to-end throughput, written to Rex's pty slave so the
+# Instance 2: end-to-end throughput, written to Sagara's pty slave so the
 # bytes arrive exactly like program output.
 # Cooked mode, as in the 2026-11 baseline: the kernel's output processing
 # (ONLCR turns \n into \r\n) is part of what this measures, so changing the
@@ -440,7 +440,7 @@ for file in "$plain" "$escapes"; do
         cat "$file" > "$pts"
         end=$(date +%s.%N)
         say "$(printf '%s run%d: %.2fs %.1f MiB/s rss_kb=%s' "$(basename "$file" .txt)" "$run" \
-            "$(echo "$end - $start" | bc)" "$(echo "100 / ($end - $start)" | bc -l)" "$(rss_kb "$rex")")"
+            "$(echo "$end - $start" | bc)" "$(echo "100 / ($end - $start)" | bc -l)" "$(rss_kb "$sagara")")"
     done
 done
 stop

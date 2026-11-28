@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Summarizes a latency trace written by a -Dtrace-latency build of Rex
+# Summarizes a latency trace written by a -Dtrace-latency build of Sagara
 # (src/driver/latency_trace.zig): for each step between two stages and
 # for the whole path, the median, p95, p99 and maximum in microseconds.
 #

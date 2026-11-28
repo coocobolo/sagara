@@ -54,7 +54,7 @@ jobs:
 
   macos:
     runs-on: macos-latest
-    # Experimental until Rex has run on a real Mac: it builds, then runs
+    # Experimental until Sagara has run on a real Mac: it builds, then runs
     # the tests that need no display.
     timeout-minutes: 30
     steps:

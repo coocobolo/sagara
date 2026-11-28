@@ -1,6 +1,6 @@
-# Hyperlinks in Rex
+# Hyperlinks in Sagara
 
-Rex supports [OSC 8](https://gist.github.com/egmontkob/eb114294efbcd5adb1944c9f3cb5feda)
+Sagara supports [OSC 8](https://gist.github.com/egmontkob/eb114294efbcd5adb1944c9f3cb5feda)
 terminal hyperlinks. A program can mark text as a link:
 
 ```sh
@@ -45,7 +45,7 @@ A link with any other scheme is ignored and nothing is spawned.
 ## Configuration
 
 All settings live in the `[hyperlink]` section of the config file. Run
-`rex config defaults` to see every key with its documented default.
+`sagara config defaults` to see every key with its documented default.
 
 ```toml
 [hyperlink]
