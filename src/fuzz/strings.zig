@@ -36,6 +36,8 @@ const Built = struct {
     /// OSC code, or "" for DCS.
     code: []const u8,
     end: Terminator,
+    /// Payload exceeded the title buffer; a title-setting OSC is dropped whole.
+    oversized: bool = false,
 
     /// Whether this is an OSC that sets the title or icon name.
     fn setsTitle(self: Built) bool {
@@ -98,7 +100,7 @@ fn sequence(src: *Source, out: *std.ArrayList(u8), gpa: std.mem.Allocator) !Buil
         .sub => "\x1a",
         .none => "",
     });
-    return .{ .kind = kind, .code = code, .end = end };
+    return .{ .kind = kind, .code = code, .end = end, .oversized = payload.len > term.max_title_len };
 }
 
 fn run(src: *Source) !void {
@@ -131,7 +133,7 @@ fn run(src: *Source) !void {
         try invariants.expectTerminal(&t);
         // In UTF-8 a lone 0x9C is not ST, so only the 7-bit forms count.
         if (built.end == .bel or built.end == .st) try testing.expectEqual(.ground, t.parser.state);
-        if (built.setsTitle() and built.dropped()) {
+        if (built.setsTitle() and (built.dropped() or built.oversized)) {
             try testing.expectEqualStrings(old_title, t.getTitle());
             try testing.expectEqualStrings(old_icon, t.getIconName());
         }

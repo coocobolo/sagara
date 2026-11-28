@@ -8,8 +8,6 @@
 
 const std = @import("std");
 
-const utf8 = @import("../unicode/utf8.zig");
-
 const Title = @This();
 
 /// `MAX_SAVED_TITLES` in xterm's `ptyx.h`.
@@ -42,11 +40,13 @@ const Text = struct {
     const absent = std.math.maxInt(u16);
     const empty: Text = .{ .len = 0 };
 
-    /// Keeps `bytes`, cut to `max_len` on a UTF-8 boundary.
-    fn set(self: *Text, bytes: []const u8) void {
-        const len = utf8.truncateLen(bytes, max_len);
-        @memcpy(self.buf[0..len], bytes[0..len]);
-        self.len = @intCast(len);
+    /// Keeps `bytes` whole, or returns false when it is too long. The caller
+    /// owns the drop policy; a partial title is never stored.
+    fn set(self: *Text, bytes: []const u8) bool {
+        if (bytes.len > max_len) return false;
+        @memcpy(self.buf[0..bytes.len], bytes);
+        self.len = @intCast(bytes.len);
+        return true;
     }
 
     fn slice(self: *const Text) []const u8 {
@@ -62,20 +62,29 @@ const Entry = struct {
 
 text: Text = .empty,
 icon_name: Text = .empty,
+/// Oversized OSC 0/1/2 payloads rejected since the terminal was created.
+/// RIS clears the texts but keeps this diagnostic count.
+dropped: u32 = 0,
 entries: [depth]Entry = @splat(.{}),
 /// The slot the next push writes.
 top: u8 = 0,
 /// Entries a pop can take, at most `depth`.
 count: u8 = 0,
 
-/// Sets the title, cut to `max_len` bytes on a UTF-8 boundary.
+/// Sets the title when it fits. An oversized title is dropped whole: the
+/// previous title stays and `droppedCount` increments.
 pub fn set(self: *Title, title: []const u8) void {
-    self.text.set(title);
+    if (!self.text.set(title) and self.dropped < std.math.maxInt(u32)) self.dropped += 1;
 }
 
-/// Sets the icon name, cut to `max_len` bytes on a UTF-8 boundary.
+/// Sets the icon name when it fits, with the same drop-whole policy as `set`.
 pub fn setIconName(self: *Title, name: []const u8) void {
-    self.icon_name.set(name);
+    if (!self.icon_name.set(name) and self.dropped < std.math.maxInt(u32)) self.dropped += 1;
+}
+
+/// Number of oversized titles and icon names dropped since creation.
+pub fn droppedCount(self: *const Title) u32 {
+    return self.dropped;
 }
 
 /// The title. Valid until the next `set`, `pop` or `reset`.
@@ -99,8 +108,8 @@ pub fn reset(self: *Title) void {
 pub fn push(self: *Title, part: Part) void {
     const entry = &self.entries[self.top];
     entry.* = .{};
-    if (part.has(.title)) entry.title.set(self.text.slice());
-    if (part.has(.icon_name)) entry.icon_name.set(self.icon_name.slice());
+    if (part.has(.title)) _ = entry.title.set(self.text.slice());
+    if (part.has(.icon_name)) _ = entry.icon_name.set(self.icon_name.slice());
     self.top = (self.top + 1) % depth;
     self.count = @min(self.count + 1, depth);
 }
@@ -121,13 +130,13 @@ pub fn pop(self: *Title, part: Part) Restored {
     var restored: Restored = .{};
     if (part.has(.title)) {
         if (self.find(.title)) |text| {
-            self.text.set(text);
+            _ = self.text.set(text);
             restored.title = true;
         }
     }
     if (part.has(.icon_name)) {
         if (self.find(.icon_name)) |text| {
-            self.icon_name.set(text);
+            _ = self.icon_name.set(text);
             restored.icon_name = true;
         }
     }

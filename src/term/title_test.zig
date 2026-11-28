@@ -3,6 +3,11 @@ const testing = std.testing;
 
 const Title = @import("Title.zig");
 
+test "Title: fixed layout per terminal" {
+    try testing.expectEqual(@as(usize, 5684), @sizeOf(Title));
+    try testing.expectEqual(@as(usize, 4), @alignOf(Title));
+}
+
 fn expectTitle(title: *const Title, want_title: []const u8, want_icon_name: []const u8) !void {
     try testing.expectEqualStrings(want_title, title.get());
     try testing.expectEqualStrings(want_icon_name, title.getIconName());
@@ -27,13 +32,24 @@ test "Title: starts empty, and reset empties the texts but keeps the stack" {
     try expectTitle(&title, "saved", "saved icon");
 }
 
-test "Title: a text over max_len is cut on a UTF-8 boundary" {
+test "Title: an oversized title or icon name is dropped whole" {
     var title: Title = .{};
+    title.set("previous");
+    title.setIconName("previous icon");
+
     const head = "A" ** (Title.max_len - 2);
     title.set(head ++ "\u{4e16}");
-    try testing.expectEqualStrings(head, title.get());
+    try testing.expectEqualStrings("previous", title.get());
+    try testing.expectEqual(@as(u32, 1), title.droppedCount());
+
     title.setIconName(head ++ "\u{e9}" ++ "B");
-    try testing.expectEqualStrings(head ++ "\u{e9}", title.getIconName());
+    try testing.expectEqualStrings("previous icon", title.getIconName());
+    try testing.expectEqual(@as(u32, 2), title.droppedCount());
+
+    const exact = "B" ** Title.max_len;
+    title.set(exact);
+    try testing.expectEqualStrings(exact, title.get());
+    try testing.expectEqual(@as(u32, 2), title.droppedCount());
 }
 
 test "Title: pops in reverse order, then nothing" {

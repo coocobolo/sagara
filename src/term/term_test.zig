@@ -122,38 +122,42 @@ test "setTitle: empty string clears title" {
     try testing.expectEqual(0, t.getTitle().len);
 }
 
-test "setTitle: truncates at max_title_len" {
+test "setTitle: an oversized title leaves the previous title unchanged" {
     var t = try Term.init(alloc);
     defer t.deinit(alloc);
 
-    // Build a string longer than max_title_len.
+    t.setTitle("previous");
     const long: [max_title_len + 32]u8 = [_]u8{'A'} ** (max_title_len + 32);
     t.setTitle(&long);
 
-    try testing.expectEqual(max_title_len, t.getTitle().len);
+    try testing.expectEqualStrings("previous", t.getTitle());
+    try testing.expectEqual(@as(u32, 1), t.title.droppedCount());
 }
 
 test "setTitle: a character across the limit is dropped whole" {
     var t = try Term.init(alloc);
     defer t.deinit(alloc);
 
+    t.setTitle("previous");
     // 254 bytes of ASCII, then a 3-byte character that would end at 257.
     const head = "A" ** (max_title_len - 2);
     t.setTitle(head ++ "\u{4e16}");
-    try testing.expectEqualStrings(head, t.getTitle());
+    try testing.expectEqualStrings("previous", t.getTitle());
 
-    // A 2-byte character that ends exactly at the limit is kept.
+    // A 2-byte character plus B also exceeds the limit, so nothing changes.
     t.setTitle(head ++ "\u{e9}" ++ "B");
-    try testing.expectEqualStrings(head ++ "\u{e9}", t.getTitle());
+    try testing.expectEqualStrings("previous", t.getTitle());
+    try testing.expectEqual(@as(u32, 2), t.title.droppedCount());
 }
 
 test "setIconName: a 4-byte character across the limit is dropped whole" {
     var t = try Term.init(alloc);
     defer t.deinit(alloc);
 
+    t.setIconName("previous icon");
     const head = "n" ** (max_title_len - 1);
     t.feed("\x1b]1;" ++ head ++ "\u{1f600}" ++ "\x07");
-    try testing.expectEqualStrings(head, t.getIconName());
+    try testing.expectEqualStrings("previous icon", t.getIconName());
 }
 
 test "setAnswerback: a character across the limit is dropped whole" {
@@ -1087,14 +1091,16 @@ test "m2: ASCII after a cut UTF-8 sequence, fed byte by byte" {
     try testing.expectEqual('A', r[2].codepoint);
 }
 
-test "setIconName: a name of max_title_len or more is kept, truncated" {
+test "setIconName: a name of max_title_len or more is dropped whole" {
     // Found by the strings fuzz target: icon_name_len was a u8, so a
-    // 256-byte name overflowed it.
+    // 256-byte name overflowed it. It must now be rejected, not truncated.
     var t = try Term.init(alloc);
     defer t.deinit(alloc);
 
+    t.setIconName("previous icon");
     t.feed("\x1b]1;" ++ "n" ** (max_title_len + 10) ++ "\x07");
-    try testing.expectEqual(max_title_len, t.getIconName().len);
+    try testing.expectEqualStrings("previous icon", t.getIconName());
+    try testing.expectEqual(@as(u32, 1), t.title.droppedCount());
 }
 
 test "resize: zero rows or columns keeps a one-cell grid" {
