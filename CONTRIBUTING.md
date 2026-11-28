@@ -141,6 +141,7 @@ Fuzz targets live in `src/fuzz/`, one per file:
 | `parser` | random bytes to the VT parser | whole, bytewise and split feeds give the same events and state |
 | `terminal` | feed, resize, end, drain and viewport ops to a `Terminal` | invariants on both screens; a twin fed in one chunk shows the same screen |
 | `strings` | OSC and DCS with random payloads and terminators | invariants; BEL/ST end in ground; a dropped OSC 0/1/2 keeps the title |
+| `hyperlink` | OSC 8 URIs with random schemes, terminators, resets and resizes | opener decision null exactly when disabled, unknown or not allowed; every live link style resolves to a live URL |
 | `utf8` | random bytes to `InputEngine` | output matches a table 3-7 reference decoder |
 | `grapheme` | code point sequences | `Breaker` matches a reference UAX #29 segmenter |
 | `wcwidth` | code points | `wcwidth` matches the UCD oracle |
