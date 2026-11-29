@@ -40,6 +40,7 @@ pub const select = @import("select.zig");
 pub const input = @import("input.zig");
 pub const slider = @import("slider.zig");
 pub const toggle = @import("toggle.zig");
+pub const titlebar = @import("titlebar.zig");
 
 test {
     _ = @import("kit_test.zig");
@@ -71,6 +72,7 @@ test {
     _ = @import("input_test.zig");
     _ = @import("slider_test.zig");
     _ = @import("toggle_test.zig");
+    _ = @import("titlebar_test.zig");
     _ = Theme;
     _ = motion;
     _ = focus;
