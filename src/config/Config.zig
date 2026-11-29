@@ -5,6 +5,7 @@
 //! Strings and slices in an applied config point either at static data or
 //! into the arena that applying the files allocated from.
 
+const chrome = @import("../chrome.zig");
 const window_types = @import("window.zig");
 const selection_types = @import("selection.zig");
 const hyperlink_types = @import("hyperlink.zig");
@@ -134,7 +135,7 @@ pub const Window = struct {
     /// on Wayland the compositor scales it.
     size: window_types.Size = .{ .width = 1920, .height = 1080 },
     /// Window titlebar and border decorations.
-    decorations: window_types.Decorations = .full,
+    decorations: chrome.Decoration.Preference = .auto,
     /// Horizontal inner padding around the terminal grid, in logical pixels.
     padding_x: u16 = 0,
     /// Vertical inner padding around the terminal grid, in logical pixels.
@@ -177,7 +178,6 @@ pub const Window = struct {
         ask_if_running,
         close,
     };
-    pub const Decorations = window_types.Decorations;
     pub const InactiveEffect = window_types.InactiveEffect;
     pub const InactiveSet = window_types.InactiveSet;
     pub const MouseAutoHide = window_types.MouseAutoHide;

@@ -421,7 +421,7 @@ const enum_names = [_]struct { []const u8, []const []const u8 }{
     .{ "window.on_inactive", &.{ "opacity", "dim", "blur" } },
     .{ "window.mouse_auto_hide", &.{ "never", "on_typing" } },
     .{ "window.on_close", &.{ "ask", "ask_if_running", "close" } },
-    .{ "window.decorations", &.{ "full", "none" } },
+    .{ "window.decorations", &.{ "auto", "server", "client", "none" } },
     .{ "ui.motion", &.{ "full", "none" } },
     .{ "ui.color_scheme", &.{ "auto", "dark", "light" } },
     .{ "clipboard.osc52_write", &.{ "allow", "deny", "ask" } },
@@ -756,15 +756,18 @@ test "apply: [cursor] keys and [selection] double_click_interval" {
 }
 
 test "apply: [window] decorations and padding keys" {
+    const chrome = @import("../chrome.zig");
     var config = testConfig();
-    try std.testing.expectEqual(Config.Window.Decorations.full, config.window.decorations);
+    try std.testing.expectEqual(chrome.Decoration.Preference.auto, config.window.decorations);
     try std.testing.expectEqual(@as(u16, 0), config.window.padding_x);
     try std.testing.expectEqual(@as(u16, 0), config.window.padding_y);
 
+    try applyText(&config, .window, "decorations", "client");
+    try std.testing.expectEqual(chrome.Decoration.Preference.client, config.window.decorations);
     try applyText(&config, .window, "decorations", "none");
     try applyText(&config, .window, "padding_x", "12");
     try applyText(&config, .window, "padding_y", "8");
-    try std.testing.expectEqual(Config.Window.Decorations.none, config.window.decorations);
+    try std.testing.expectEqual(chrome.Decoration.Preference.none, config.window.decorations);
     try std.testing.expectEqual(@as(u16, 12), config.window.padding_x);
     try std.testing.expectEqual(@as(u16, 8), config.window.padding_y);
 
@@ -775,7 +778,7 @@ test "apply: [window] decorations and padding keys" {
     try applyText(&config, .window, "decorations", "default");
     try applyText(&config, .window, "padding_x", "default");
     try applyText(&config, .window, "padding_y", "default");
-    try std.testing.expectEqual(Config.Window.Decorations.full, config.window.decorations);
+    try std.testing.expectEqual(chrome.Decoration.Preference.auto, config.window.decorations);
     try std.testing.expectEqual(@as(u16, 0), config.window.padding_x);
     try std.testing.expectEqual(@as(u16, 0), config.window.padding_y);
 }
