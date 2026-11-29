@@ -670,6 +670,7 @@ fn Host(comptime Tool: type) type {
                     self.redraw = true;
                 },
                 .close => self.window.setShouldClose(true),
+                .window_state, .decoration_mode => self.redraw = true,
             };
             const dropped = self.platform.takeDropped();
             if (dropped > 0) log.warn("dropped {d} platform events", .{dropped});
