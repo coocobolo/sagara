@@ -421,8 +421,9 @@ pub fn scaledPaddingPx(logical_px: u16, content_scale: f32) u16 {
 }
 
 /// Computes terminal grid dimensions and top-left pixel origin after applying
-/// symmetric inner padding, shrinking padding when needed to keep at least one
-/// cell whenever the framebuffer is at least one cell wide/tall.
+/// an asymmetric top inset (for client-side window chrome) plus symmetric inner
+/// padding, shrinking padding when needed to keep at least one cell whenever
+/// the usable area is at least one cell wide/tall.
 pub fn gridLayout(
     fb_w: u16,
     fb_h: u16,
@@ -430,19 +431,21 @@ pub fn gridLayout(
     cell_h: u16,
     pad_x: u16,
     pad_y: u16,
+    top_inset: u16,
     max_cols: u16,
     max_rows: u16,
 ) GridLayout {
     if (cell_w == 0 or cell_h == 0) return .{ .cols = 0, .rows = 0, .origin_x = 0, .origin_y = 0 };
+    const usable_h = fb_h -| top_inset;
     const eff_x = @min(pad_x, (fb_w -| cell_w) / 2);
-    const eff_y = @min(pad_y, (fb_h -| cell_h) / 2);
+    const eff_y = @min(pad_y, (usable_h -| cell_h) / 2);
     const inner_w = fb_w -| (eff_x *| 2);
-    const inner_h = fb_h -| (eff_y *| 2);
+    const inner_h = usable_h -| (eff_y *| 2);
     return .{
         .cols = @min(inner_w / cell_w, max_cols),
         .rows = @min(inner_h / cell_h, max_rows),
         .origin_x = eff_x,
-        .origin_y = eff_y,
+        .origin_y = top_inset +| eff_y,
     };
 }
 

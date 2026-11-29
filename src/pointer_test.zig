@@ -95,14 +95,22 @@ test "Pointer.gridLayout and cellPosAt: inner padding scales, shrinks on tiny wi
     try testing.expectEqual(@as(u16, 24), Pointer.scaledPaddingPx(12, 2.0));
 
     // Normal window: symmetric padding reduces available grid area and sets origin.
-    const normal = Pointer.gridLayout(1000, 600, 10, 20, 20, 10, 220, 200);
+    const normal = Pointer.gridLayout(1000, 600, 10, 20, 20, 10, 0, 220, 200);
     try testing.expectEqual(@as(u16, 20), normal.origin_x);
     try testing.expectEqual(@as(u16, 10), normal.origin_y);
     try testing.expectEqual(@as(u16, 96), normal.cols);
     try testing.expectEqual(@as(u16, 29), normal.rows);
 
+    // Asymmetric top inset (client-side chrome) shrinks usable height once,
+    // not twice, and shifts origin_y down by top_inset + eff_y.
+    const with_chrome = Pointer.gridLayout(1000, 600, 10, 20, 20, 10, 40, 220, 200);
+    try testing.expectEqual(@as(u16, 20), with_chrome.origin_x);
+    try testing.expectEqual(@as(u16, 50), with_chrome.origin_y);
+    try testing.expectEqual(@as(u16, 96), with_chrome.cols);
+    try testing.expectEqual(@as(u16, 27), with_chrome.rows);
+
     // Tiny window: padding clamps so at least 1x1 cell still fits.
-    const tiny = Pointer.gridLayout(30, 40, 10, 20, 100, 100, 220, 200);
+    const tiny = Pointer.gridLayout(30, 40, 10, 20, 100, 100, 0, 220, 200);
     try testing.expectEqual(@as(u16, 10), tiny.origin_x);
     try testing.expectEqual(@as(u16, 10), tiny.origin_y);
     try testing.expectEqual(@as(u16, 1), tiny.cols);

@@ -420,10 +420,10 @@ test "KitOverlay: link menu shows a target and copies on action" {
 test "KitOverlay: its size" {
     // Nearly all of it is two tables: the font's kerning pairs, and
     // the painter's 2048 instances of 64 bytes with its glyph position cache.
-    try testing.expectEqual(384200, @sizeOf(KitOverlay));
+    try testing.expectEqual(386856, @sizeOf(KitOverlay));
     try testing.expectEqual(161048, @sizeOf(@FieldType(KitOverlay, "painter")));
     try testing.expectEqual(190424, @sizeOf(@FieldType(KitOverlay, "font")));
-    try testing.expectEqual(9672, @sizeOf(@FieldType(KitOverlay, "nodes")));
+    try testing.expectEqual(12168, @sizeOf(@FieldType(KitOverlay, "nodes")));
 }
 
 test "KitOverlay: configure applies surface options and resets toast glide table on position or layout change" {

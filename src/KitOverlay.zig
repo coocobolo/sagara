@@ -18,6 +18,7 @@ const Allocator = std.mem.Allocator;
 const Atlas = @import("renderer/Atlas.zig");
 const KitPainter = @import("renderer/KitPainter.zig");
 const KitFont = @import("freetype/KitFont.zig");
+const chrome = @import("chrome.zig");
 const Theme = @import("kit/Theme.zig");
 const memory = @import("kit/memory.zig");
 const kit_motion = @import("kit/motion.zig");
@@ -29,6 +30,7 @@ const toast = @import("kit/toast.zig");
 const tooltip = @import("kit/tooltip.zig");
 const icons = @import("kit/icons.zig");
 const Tree = @import("kit/Tree.zig");
+const kit_titlebar = @import("kit/titlebar.zig");
 const kit_widget = @import("kit/wellbeing_widget.zig");
 const Config = @import("config/Config.zig");
 const Ui = Config.Ui;
@@ -40,9 +42,9 @@ const popup = @import("kit/popup.zig");
 const log = std.log.scoped(.kit_overlay);
 
 /// Nodes and lines of wrapped text one frame can hold: enough for the worst
-/// combination of simultaneously visible surfaces (alert banner + toast stack +
-/// wellbeing widget, or modal dialog / lock screen).
-const base_node_capacity = @max(@max(kit_alert.node_max + toast.node_max + kit_widget.node_max + tooltip.nodes(1), alert_dialog.node_max), kit_lock.node_max);
+/// combination of simultaneously visible surfaces (titlebar + alert banner +
+/// toast stack + wellbeing widget + tooltip, or modal dialog / lock screen).
+const base_node_capacity = @max(@max(kit_titlebar.node_max + kit_alert.node_max + toast.node_max + kit_widget.node_max + tooltip.nodes(1), alert_dialog.node_max), kit_lock.node_max);
 /// Transparent layer, card, and one popup item row with its label.
 const link_menu_node_max = 4;
 /// How long the green "Copied" state stays before the menu closes.
@@ -54,8 +56,31 @@ const node_capacity = @max(base_node_capacity, link_menu_node_max);
 const link_hint_max_lines = 16;
 const link_hint_max_line_bytes = 256;
 const link_hint_buffer_len = link_hint_max_lines * link_hint_max_line_bytes + text.ellipsis_bytes.len;
-const base_line_capacity = @max(@max(kit_alert.line_max + toast.line_max + kit_widget.line_max + link_hint_max_lines, alert_dialog.line_max), kit_lock.line_max);
+const base_line_capacity = @max(@max(kit_titlebar.line_max + kit_alert.line_max + toast.line_max + kit_widget.line_max + link_hint_max_lines, alert_dialog.line_max), kit_lock.line_max);
 const line_capacity = base_line_capacity + 1;
+
+pub const TitleBar = struct {
+    mode: chrome.Decoration.Mode = .server,
+    state: chrome.State = .empty,
+    capabilities: chrome.Capabilities = .default,
+    insets: chrome.Insets = .zero,
+    hovered: ?kit_titlebar.ButtonKind = null,
+    pressed: ?kit_titlebar.ButtonKind = null,
+    title_buf: [128]u8 = @splat(0),
+    title_len: u8 = 0,
+
+    pub fn titleSlice(self: *const TitleBar) []const u8 {
+        return self.title_buf[0..self.title_len];
+    }
+
+    pub fn setTitle(self: *TitleBar, title: []const u8) bool {
+        const len: u8 = @intCast(@min(title.len, self.title_buf.len));
+        if (len == self.title_len and std.mem.eql(u8, self.title_buf[0..len], title[0..len])) return false;
+        @memcpy(self.title_buf[0..len], title[0..len]);
+        self.title_len = len;
+        return true;
+    }
+};
 
 font: KitFont,
 painter: KitPainter,
@@ -77,6 +102,8 @@ table: memory.Table = .empty,
 link_hint_text: [link_hint_buffer_len]u8 = undefined,
 /// Open only while the link context menu is showing.
 link_menu: LinkMenu = .{},
+/// Client-side decoration panel state, rendered when `mode == .client` and not fullscreen.
+titlebar: TitleBar = .{},
 /// Milliseconds ticked since the last built frame while a toast was
 /// gliding: how far the glide advances in the next one. Time that passes
 /// at rest does not count, or a glide that starts after a long rest would
@@ -690,6 +717,17 @@ fn build(self: *KitOverlay, atlas: *Atlas, width: f32, height: f32, theme: *cons
         self.motion = .settled;
         try self.painter.paint(&self.tree, &self.font, atlas);
         return;
+    }
+    if (kit_titlebar.effectiveHeight(self.titlebar.mode, self.titlebar.state, self.titlebar.insets) > 0) {
+        _ = try kit_titlebar.view(&self.tree, theme, .{
+            .title = self.titlebar.titleSlice(),
+            .width = width,
+            .state = self.titlebar.state,
+            .capabilities = self.titlebar.capabilities,
+            .insets = self.titlebar.insets,
+            .hovered = self.titlebar.hovered,
+            .pressed = self.titlebar.pressed,
+        });
     }
     const widget_root = try kit_widget.view(&self.wellbeing_widget, &self.tree, theme, width, height);
     const banner = try kit_alert.view(&self.alert, &self.tree, theme);

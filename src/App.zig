@@ -10,7 +10,9 @@ const native_os = builtin.os.tag;
 const log = std.log.scoped(.app);
 
 const sagara = @import("root.zig");
+const chrome = @import("chrome.zig");
 const signal = @import("signal.zig");
+const titlebar = @import("kit/titlebar.zig");
 
 pub const KitOverlay = @import("KitOverlay.zig");
 pub const Modal = @import("Modal.zig");
@@ -208,6 +210,12 @@ modal: Modal,
 // Frame pacing, blink timers, focus and size tracking
 pacing: Pacing,
 window_focused: bool = true,
+decoration_mode: chrome.Decoration.Mode = .server,
+window_state: chrome.State = .empty,
+wm_capabilities: chrome.Capabilities = .default,
+chrome_insets: chrome.Insets = .zero,
+titlebar_double_click: titlebar.DoubleClick = .empty,
+titlebar_pressed: ?titlebar.ButtonKind = null,
 /// The last wellbeing sync error, so a failure that repeats every second is
 /// reported once and its end is reported too; null while syncs succeed.
 wellbeing_sync_error: ?wellbeing.Wellbeing.SyncError = null,
@@ -342,7 +350,7 @@ pub fn init(
         .width = active_config.window.size.width,
         .height = active_config.window.size.height,
         .title = active_config.window.title orelse Config.Window.default_title,
-        .decorated = active_config.window.decorations == .full,
+        .decorations = active_config.window.decorations,
     });
     errdefer win.deinit();
 
@@ -509,6 +517,19 @@ pub fn init(
         .frame_buffer_size = .empty,
         .word_classifier = classifier,
     };
+
+    const raw_mode = win.decorationMode();
+    self.decoration_mode = if (raw_mode == .client and self.kit_overlay == null) blk: {
+        log.warn("client decoration panel unavailable without KitOverlay; falling back to borderless", .{});
+        break :blk .none;
+    } else raw_mode;
+    self.window_state = win.windowState();
+    self.wm_capabilities = win.wmCapabilities();
+    self.chrome_insets = win.chromeInsets();
+    self.syncTitleBarOverlay();
+    if (self.kit_overlay) |kit_ov| {
+        _ = kit_ov.titlebar.setTitle(active_config.window.title orelse Config.Window.default_title);
+    }
 }
 
 pub fn deinit(self: *App, gpa: std.mem.Allocator) void {
@@ -765,7 +786,73 @@ fn linkHintEnabled(self: *App) bool {
     return self.pointer.linkHintEnabled(self.config.hyperlink);
 }
 
+fn chromeTopInsetPx(self: *const App) u16 {
+    if (self.kit_overlay == null) return 0;
+    const logical_h = titlebar.effectiveHeight(self.decoration_mode, self.window_state, self.chrome_insets);
+    if (logical_h <= 0) return 0;
+    const scale = if (self.content_scale > 0) self.content_scale else 1.0;
+    return @intFromFloat(@round(logical_h * scale));
+}
+
+fn syncTitleBarOverlay(self: *App) void {
+    const overlay = self.kit_overlay orelse return;
+    overlay.titlebar.mode = self.decoration_mode;
+    overlay.titlebar.state = self.window_state;
+    overlay.titlebar.capabilities = self.wm_capabilities;
+    overlay.titlebar.insets = self.chrome_insets;
+    overlay.titlebar.pressed = self.titlebar_pressed;
+}
+
 fn updatePointerShape(self: *App, shift_held: bool) void {
+    if (self.kit_overlay != null and !self.hasModalOverlay() and
+        self.selection.phase != .dragging and !self.pointer.scrollbar_dragging)
+    {
+        const scale = if (self.content_scale > 0) self.content_scale else 1.0;
+        const lx: f32 = @floatCast(self.pointer.x / scale);
+        const ly: f32 = @floatCast(self.pointer.y / scale);
+        const win_w: f32 = @as(f32, @floatFromInt(self.frame_buffer_size.width)) / scale;
+        const win_h: f32 = @as(f32, @floatFromInt(self.frame_buffer_size.height)) / scale;
+        switch (titlebar.hitTest(lx, ly, win_w, win_h, self.decoration_mode, self.window_state, self.wm_capabilities, self.chrome_insets)) {
+            .resize => |edge| {
+                if (self.kit_overlay) |overlay| {
+                    if (overlay.titlebar.hovered != null) {
+                        overlay.titlebar.hovered = null;
+                        self.applyEffects(.of(.redraw));
+                    }
+                }
+                self.window.setPointerShape(.fromResizeEdge(edge));
+                return;
+            },
+            .button => |kind| {
+                if (self.kit_overlay) |overlay| {
+                    if (overlay.titlebar.hovered != kind) {
+                        overlay.titlebar.hovered = kind;
+                        self.applyEffects(.of(.redraw));
+                    }
+                }
+                self.window.setPointerShape(.hand);
+                return;
+            },
+            .drag_area => {
+                if (self.kit_overlay) |overlay| {
+                    if (overlay.titlebar.hovered != null) {
+                        overlay.titlebar.hovered = null;
+                        self.applyEffects(.of(.redraw));
+                    }
+                }
+                self.window.setPointerShape(.arrow);
+                return;
+            },
+            .content => {
+                if (self.kit_overlay) |overlay| {
+                    if (overlay.titlebar.hovered != null) {
+                        overlay.titlebar.hovered = null;
+                        self.applyEffects(.of(.redraw));
+                    }
+                }
+            },
+        }
+    }
     const kit_pointer = if (self.kit_overlay) |overlay|
         overlay.pointerShape(self.pointer.x / self.content_scale, self.pointer.y / self.content_scale)
     else
@@ -951,10 +1038,39 @@ fn drainPlatformEvents(self: *App) void {
             .framebuffer_size => |e| self.onFramebufferSize(e.width, e.height),
             .content_scale => |e| self.onContentScale(e.x, e.y),
             .close => self.onClose(),
+            .window_state => |e| self.onWindowState(e.state, e.capabilities),
+            .decoration_mode => |e| self.onDecorationMode(e.mode),
         }
     }
     const dropped = self.platform.takeDropped();
     if (dropped > 0) log.warn("dropped {} platform events", .{dropped});
+}
+
+fn onWindowState(self: *App, next_state: chrome.State, next_caps: chrome.Capabilities) void {
+    const inset_before = self.chromeTopInsetPx();
+    self.window_state = next_state;
+    self.wm_capabilities = next_caps;
+    self.chrome_insets = self.window.chromeInsets();
+    self.syncTitleBarOverlay();
+    if (self.chromeTopInsetPx() != inset_before) {
+        self.frame_buffer_size = .empty;
+        self.handleResize(self.window.framebufferSize(u16));
+    }
+    self.applyEffects(.of(.redraw));
+}
+
+fn onDecorationMode(self: *App, next_mode: chrome.Decoration.Mode) void {
+    const resolved: chrome.Decoration.Mode = if (next_mode == .client and self.kit_overlay == null) blk: {
+        log.warn("client decoration panel unavailable without KitOverlay; falling back to borderless", .{});
+        break :blk .none;
+    } else next_mode;
+    if (resolved == self.decoration_mode) return;
+    self.decoration_mode = resolved;
+    self.chrome_insets = self.window.chromeInsets();
+    self.syncTitleBarOverlay();
+    self.frame_buffer_size = .empty;
+    self.handleResize(self.window.framebufferSize(u16));
+    self.applyEffects(.of(.redraw));
 }
 
 /// Sleeps until this frame's draw should start. The long gap is one sleep:
@@ -1140,6 +1256,7 @@ pub fn handleResize(self: *App, dimension: Framebuffer) void {
 
     const pad_x = Pointer.scaledPaddingPx(self.config.window.padding_x, self.content_scale);
     const pad_y = Pointer.scaledPaddingPx(self.config.window.padding_y, self.content_scale);
+    const top_inset = self.chromeTopInsetPx();
     const layout = Pointer.gridLayout(
         frame_buffer_width,
         frame_buffer_height,
@@ -1147,6 +1264,7 @@ pub fn handleResize(self: *App, dimension: Framebuffer) void {
         cell_height,
         pad_x,
         pad_y,
+        top_inset,
         terminal_option.max_cols,
         terminal_option.max_rows,
     );
@@ -1157,12 +1275,14 @@ pub fn handleResize(self: *App, dimension: Framebuffer) void {
     self.grid_origin = .{ @floatFromInt(layout.origin_x), @floatFromInt(layout.origin_y) };
     self.renderer.setGridOrigin(self.grid_origin[0], self.grid_origin[1]);
 
+    const eff_y = layout.origin_y -| top_inset;
+    const usable_h = frame_buffer_height -| top_inset;
     self.driver.sendInput(.{
         .resize = .{
             .rows = new_rows,
             .cols = new_cols,
             .pixel_width = frame_buffer_width -| layout.origin_x *| 2,
-            .pixel_height = frame_buffer_height -| layout.origin_y *| 2,
+            .pixel_height = usable_h -| eff_y *| 2,
         },
     }) catch |err| {
         log.err("handleResize: driver sendInput failed: {}", .{err});
@@ -1727,7 +1847,8 @@ pub fn reloadConfig(self: *App) void {
     self.driver.setTheme(resolved_theme);
     self.updateWindowTitle();
     if (decorations_changed) {
-        self.window.setDecorated(self.config.window.decorations == .full);
+        self.window.setDecorations(self.config.window.decorations);
+        self.onDecorationMode(self.window.decorationMode());
     }
     self.frame_builder.last_generation = null;
     self.applyEffects(.of(.renderer_dirty));
@@ -2635,6 +2756,63 @@ fn onMouseButton(self: *App, event: PlatformMouseButtonEvent) void {
     const scrollback_used = frame.scrollback_used;
 
     const modal_active = self.hasModalOverlay();
+
+    if (self.kit_overlay != null and !modal_active and
+        self.selection.phase != .dragging and !self.pointer.scrollbar_dragging)
+    {
+        const scale = if (self.content_scale > 0) self.content_scale else 1.0;
+        const lx: f32 = @floatCast(self.pointer.x / scale);
+        const ly: f32 = @floatCast(self.pointer.y / scale);
+        const win_w: f32 = @as(f32, @floatFromInt(self.frame_buffer_size.width)) / scale;
+        const win_h: f32 = @as(f32, @floatFromInt(self.frame_buffer_size.height)) / scale;
+        const hit = titlebar.hitTest(lx, ly, win_w, win_h, self.decoration_mode, self.window_state, self.wm_capabilities, self.chrome_insets);
+
+        if (event.button == .left) {
+            if (press) {
+                switch (hit) {
+                    .resize => |edge| {
+                        self.titlebar_double_click.reset();
+                        self.window.startResize(edge);
+                        return;
+                    },
+                    .button => |kind| {
+                        self.titlebar_double_click.reset();
+                        self.titlebar_pressed = kind;
+                        self.syncTitleBarOverlay();
+                        self.applyEffects(.of(.redraw));
+                        return;
+                    },
+                    .drag_area => {
+                        const now_ms: u64 = @intFromFloat(@max(0.0, self.platform.now(self.io) * 1000.0));
+                        if (self.wm_capabilities.maximize and
+                            self.titlebar_double_click.record(now_ms, lx, ly, self.config.selection.mouse_double_click_interval_ms))
+                        {
+                            self.window.setMaximized(!self.window_state.maximized);
+                        } else {
+                            self.window.startMove();
+                        }
+                        return;
+                    },
+                    .content => {},
+                }
+            } else if (self.titlebar_pressed) |pressed_kind| {
+                self.titlebar_pressed = null;
+                self.syncTitleBarOverlay();
+                self.applyEffects(.of(.redraw));
+                if (hit == .button and hit.button == pressed_kind) {
+                    switch (pressed_kind) {
+                        .close => self.requestQuit(),
+                        .minimize => self.window.minimize(),
+                        .maximize => self.window.setMaximized(!self.window_state.maximized),
+                    }
+                }
+                return;
+            }
+        } else if (event.button == .right and press and hit == .drag_area) {
+            self.window.showWindowMenu(lx, ly);
+            return;
+        }
+    }
 
     if (event.button == .right) {
         if (press) {
