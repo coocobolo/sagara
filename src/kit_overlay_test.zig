@@ -28,6 +28,17 @@ const inter: @import("freetype/KitFont.zig").Files = .{
 
 const dark: [3]u8 = .{ 0x10, 0x10, 0x14 };
 
+test "TitleBar: setTitle reports changes and bounds the stored title" {
+    var bar: KitOverlay.TitleBar = .{};
+    try testing.expect(bar.setTitle("first"));
+    try testing.expectEqualStrings("first", bar.titleSlice());
+    try testing.expect(!bar.setTitle("first"));
+
+    const long = "u" ** 200;
+    try testing.expect(bar.setTitle(long));
+    try testing.expectEqual(@as(usize, 128), bar.titleSlice().len);
+}
+
 const Fixture = struct {
     atlas: Atlas,
     kit: *KitOverlay,

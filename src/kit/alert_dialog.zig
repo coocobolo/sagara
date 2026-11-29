@@ -359,8 +359,10 @@ fn hasDestructiveAction(self: *const State) bool {
 pub const node_max = dialog.node_max + 6 + actions_max * button.node_max;
 
 /// Logical viewport width below which dialog action buttons stack vertically
-/// at full card width so labels never overflow the card edge.
-pub const narrow_width: f32 = 300;
+/// at full card width so labels never overflow the card edge. A 320px window
+/// has only ~240px inside the card after margins and padding, so two default
+/// buttons plus their gap need the stacked layout there.
+pub const narrow_width: f32 = 360;
 
 /// Writes the dialog as one root, the scrim, and returns it, or null when
 /// the dialog is closed and nothing was written. The texts point into

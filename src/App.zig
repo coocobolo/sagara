@@ -1224,7 +1224,13 @@ fn buildSelectionState(self: *App, frame: *const FrameType) ?SelectionState {
 
 fn updateWindowTitle(self: *App) void {
     var buf: [sagara.terminal.max_title_len:0]u8 = undefined;
-    self.window.setTitle(windowTitle(self.config.window.title, self.driver.copyTitle(&buf)));
+    const title = windowTitle(self.config.window.title, self.driver.copyTitle(&buf));
+    self.window.setTitle(title);
+    if (self.kit_overlay) |kit_ov| {
+        if (kit_ov.titlebar.setTitle(title)) {
+            self.applyEffects(.initMany(&.{ .redraw, .renderer_dirty }));
+        }
+    }
 }
 
 /// The title to show: the configured text when it is set, else the title

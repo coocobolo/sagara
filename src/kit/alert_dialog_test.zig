@@ -495,6 +495,36 @@ test "dialog: narrow widths wrap footer buttons without wrapping labels" {
     try testing.expectEqual(@as(f32, Theme.control), close_face.rect.h);
 }
 
+test "dialog: buttons fill the card at a 320px window width" {
+    const actions = [_]alert_dialog.Action{
+        .{ .label = "Cancel", .key_cap = "Esc", .role = .dismiss },
+        .{ .label = "Close window", .variant = .destructive },
+    };
+    var state: State = .{ .motion = .none };
+    _ = update(&state, .{ .open = .{
+        .title = "Close this window?",
+        .body = "This will end the active shell session.",
+        .actions = &actions,
+    } });
+
+    var fixture: Fixture = .{};
+    var tree = fixture.tree();
+    const scrim = (try alert_dialog.viewIn(&state, &tree, &Theme.dark, 320)).?;
+    try tree.layout(measurer, 320, 500);
+
+    const card = tree.nodes[scrim + 1].rect;
+    const cancel = face(&tree, 0).rect;
+    const close_face = face(&tree, 1).rect;
+
+    try testing.expect(close_face.y >= cancel.y + cancel.h);
+    try testing.expect(cancel.w >= card.w - 40);
+    try testing.expect(close_face.w >= card.w - 40);
+    try testing.expect(cancel.x >= card.x);
+    try testing.expect(cancel.x + cancel.w <= card.x + card.w + 0.5);
+    try testing.expect(close_face.x >= card.x);
+    try testing.expect(close_face.x + close_face.w <= card.x + card.w + 0.5);
+}
+
 test "dialog: narrow viewport stacks full-width buttons inside the card" {
     const actions = [_]alert_dialog.Action{
         .{ .label = "Cancel", .key_cap = "Esc", .role = .dismiss },
