@@ -90,6 +90,12 @@ pub const terminal_option: TerminalOption = .{
 
 pub const FrameBuilderType = FrameBuilder(terminal_option);
 pub const FrameType = sagara.terminal.Frame(terminal_option);
+comptime {
+    if (@sizeOf(FrameType) != 36520)
+        @compileError("production Frame layout changed; update the frame size budget and snapshot tests");
+    if (@alignOf(FrameType) != 8)
+        @compileError("production Frame alignment changed");
+}
 pub const RendererType = Renderer(terminal_option);
 pub const ScreenType = Screen(terminal_option);
 pub const TerminalType = Terminal(terminal_option);
