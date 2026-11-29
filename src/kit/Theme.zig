@@ -216,3 +216,10 @@ pub fn relativeLuminance(color: [3]u8) f32 {
     }
     return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
 }
+
+comptime {
+    if (@sizeOf(Color) != 4)
+        @compileError("kit.Theme.Color layout changed; recheck color storage");
+    if (@sizeOf(Theme) != 112)
+        @compileError("kit.Theme layout changed; recheck node budgets");
+}

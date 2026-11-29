@@ -876,3 +876,24 @@ fn clippedAt(self: *const Tree, index: Index, x: f32, y: f32) bool {
     }
     return false;
 }
+
+comptime {
+    if (@sizeOf(Node) != 104 or @alignOf(Node) != 8)
+        @compileError("kit.Tree.Node layout changed; recheck node_max budget");
+    if (@sizeOf(Box) != 44)
+        @compileError("kit.Tree.Box layout changed");
+    if (@sizeOf(Text) != 32)
+        @compileError("kit.Tree.Text layout changed");
+    if (@sizeOf(Node.Content) != 40)
+        @compileError("kit.Tree.Node.Content layout changed");
+    if (@sizeOf(Rect) != 16)
+        @compileError("kit.Tree.Rect layout changed");
+    if (@sizeOf(Size) != 8)
+        @compileError("kit.Tree.Size layout changed");
+    if (@sizeOf(Scroll.Region) != 24)
+        @compileError("kit.Tree.Scroll.Region layout changed");
+    if (@sizeOf(Anchor) != 16)
+        @compileError("kit.Tree.Anchor layout changed");
+    if (@sizeOf(Tree) != 304)
+        @compileError("kit.Tree layout changed; recheck overlay size budget");
+}

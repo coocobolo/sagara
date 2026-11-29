@@ -270,3 +270,8 @@ fn fitPrefix(measurer: Measurer, slice: []const u8, style: Style, figures: Figur
     }
     return lo;
 }
+
+comptime {
+    if (@sizeOf(Line) != 12)
+        @compileError("kit.text.Line layout changed; recheck line budgets");
+}

@@ -408,23 +408,6 @@ test "snap: shared edges stay shared and hairlines stay visible at fractional sc
     try testing.expectEqual(0, layout.strokePixels(0, 2));
 }
 
-test "sizes of the kit's types" {
-    // Reported in the ticket; a change here is a layout change to look at.
-    try testing.expectEqual(4, @sizeOf(Theme.Color));
-    try testing.expectEqual(112, @sizeOf(Theme));
-    try testing.expectEqual(12, @sizeOf(text.Line));
-    try testing.expectEqual(104, @sizeOf(Node));
-    try testing.expectEqual(8, @alignOf(Node));
-    try testing.expectEqual(44, @sizeOf(Tree.Box));
-    try testing.expectEqual(32, @sizeOf(Tree.Text));
-    try testing.expectEqual(40, @sizeOf(Tree.Node.Content));
-    try testing.expectEqual(16, @sizeOf(Tree.Rect));
-    try testing.expectEqual(8, @sizeOf(Tree.Size));
-    try testing.expectEqual(24, @sizeOf(Tree.Scroll.Region));
-    try testing.expectEqual(16, @sizeOf(Tree.Anchor));
-    try testing.expectEqual(304, @sizeOf(Tree));
-}
-
 test "tree: a node a clipping ancestor cuts away is not hit there" {
     var nodes: [4]Tree.Node = undefined;
     var lines: [1]text.Line = undefined;
