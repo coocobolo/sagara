@@ -471,3 +471,10 @@ pub fn windowRequestAttention(window: Window) void {
 pub fn windowRingBell(window: Window, volume: f32) void {
     implOf(window).ringBell(volume);
 }
+
+comptime {
+    if (@sizeOf(State) != 15_520 or @alignOf(State) != 8)
+        @compileError("x11 backend state layout changed; recheck selection buffers");
+    if (@offsetOf(State, "window_slots") != 14_872)
+        @compileError("x11 backend window_slots offset changed");
+}

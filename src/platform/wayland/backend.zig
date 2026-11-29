@@ -1023,3 +1023,8 @@ const activation_token_listener: proto.xdg_activation_token.Listener = .{
 const xdg_wm_base_listener: proto.xdg_wm_base.Listener = .{
     .ping = onXdgWmBasePing,
 };
+
+comptime {
+    if (@sizeOf(State) != 16_312 or @alignOf(State) != 8)
+        @compileError("wayland backend state layout changed; recheck listener slots");
+}

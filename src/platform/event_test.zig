@@ -75,18 +75,3 @@ test "Ring: an empty ring reports no drops" {
     var ring: Ring = .{};
     try testing.expectEqual(@as(u32, 0), ring.takeDropped());
 }
-
-test "layout: the event structs keep their measured sizes and offsets" {
-    // Measured on 2026-11-17; a change here must be deliberate and reported.
-    try testing.expectEqual(@as(usize, 56), @sizeOf(Event));
-    try testing.expectEqual(@as(usize, 8), @alignOf(Event));
-    try testing.expectEqual(@as(usize, 48), @sizeOf(events.PreeditEvent));
-    try testing.expectEqual(@as(usize, 14_344), @sizeOf(Ring));
-    try testing.expectEqual(@as(usize, 8), @sizeOf(Window));
-
-    try testing.expectEqual(@as(usize, 8), @offsetOf(events.PreeditEvent, "text"));
-    try testing.expectEqual(@as(usize, 40), @offsetOf(events.PreeditEvent, "len"));
-    try testing.expectEqual(@as(usize, 14_336), @offsetOf(Ring, "dropped"));
-    try testing.expectEqual(@as(usize, 14_340), @offsetOf(Ring, "read"));
-    try testing.expectEqual(@as(usize, 14_342), @offsetOf(Ring, "len"));
-}

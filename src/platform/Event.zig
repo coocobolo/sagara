@@ -162,3 +162,16 @@ pub const Ring = struct {
         return n;
     }
 };
+
+comptime {
+    if (@sizeOf(Event) != 56 or @alignOf(Event) != 8)
+        @compileError("platform.Event layout changed; recheck backend event buffers");
+    if (@sizeOf(PreeditEvent) != 48)
+        @compileError("platform.PreeditEvent layout changed");
+    if (@offsetOf(PreeditEvent, "text") != 8 or @offsetOf(PreeditEvent, "len") != 40)
+        @compileError("platform.PreeditEvent field offsets changed");
+    if (@sizeOf(Ring) != 14344)
+        @compileError("platform.Event.Ring layout changed");
+    if (@offsetOf(Ring, "dropped") != 14_336 or @offsetOf(Ring, "read") != 14_340 or @offsetOf(Ring, "len") != 14_342)
+        @compileError("platform.Event.Ring field offsets changed");
+}

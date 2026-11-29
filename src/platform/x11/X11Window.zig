@@ -347,3 +347,10 @@ pub fn ringBell(self: *const X11Window, volume: f32) void {
     const percent: c_int = @intFromFloat(@round(fraction * 100));
     _ = backend.state.x11.?.XBell(backend.state.display.?, percent);
 }
+
+comptime {
+    if (@sizeOf(X11Window) != 72 or @alignOf(X11Window) != 8)
+        @compileError("x11.X11Window layout changed; recheck backend slots");
+    if (@offsetOf(X11Window, "cursors") != 32)
+        @compileError("x11.X11Window cursors offset changed");
+}

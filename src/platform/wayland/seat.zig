@@ -555,3 +555,8 @@ const pointer_listener: proto.pointer.Listener = .{
     .axis_value120 = onPointerAxisValue120,
     .axis_relative_direction = onPointerAxisRelativeDirection,
 };
+
+comptime {
+    if (@sizeOf(Seat) != 144 or @alignOf(Seat) != 8)
+        @compileError("wayland.Seat layout changed; recheck listener storage");
+}

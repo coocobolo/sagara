@@ -219,3 +219,8 @@ const text_input_listener: proto.text_input.Listener = .{
     .delete_surrounding_text = onDeleteSurroundingText,
     .done = onDone,
 };
+
+comptime {
+    if (@sizeOf(TextInput) != 184 or @alignOf(TextInput) != 8)
+        @compileError("wayland.TextInput layout changed; recheck listener storage");
+}

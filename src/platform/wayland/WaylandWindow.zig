@@ -539,3 +539,10 @@ const fractional_scale_listener: proto.fractional_scale.Listener = .{
 const xdg_decoration_listener: proto.xdg_toplevel_decoration.Listener = .{
     .configure = onXdgDecorationConfigure,
 };
+
+comptime {
+    if (@sizeOf(WaylandWindow) != 112 or @alignOf(WaylandWindow) != 8)
+        @compileError("wayland.WaylandWindow layout changed; recheck backend slots");
+    if (@offsetOf(WaylandWindow, "wl_surface") != 0 or @offsetOf(WaylandWindow, "logical_width") != 80)
+        @compileError("wayland.WaylandWindow field offsets changed");
+}

@@ -132,3 +132,8 @@ pub fn requestAttention(self: Window) void {
 pub fn ringBell(self: Window, volume: f32) void {
     backend.windowRingBell(self, volume);
 }
+
+comptime {
+    if (@sizeOf(Window) != 8)
+        @compileError("platform.Window layout changed; recheck backend handles");
+}
