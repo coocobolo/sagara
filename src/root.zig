@@ -38,6 +38,7 @@ test {
     _ = @import("driver/root.zig");
     _ = @import("config/root.zig");
     _ = @import("flag_set.zig");
+    _ = @import("chrome_test.zig");
     _ = @import("dimension_test.zig");
     _ = @import("hyperlink_test.zig");
     _ = @import("saturate_test.zig");
