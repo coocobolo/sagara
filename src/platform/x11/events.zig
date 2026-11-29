@@ -7,6 +7,7 @@ const x = @import("x11");
 const backend = @import("backend.zig");
 const events = @import("../Event.zig");
 const Window = @import("../Window.zig");
+const X11Window = @import("X11Window.zig");
 const key = @import("key.zig");
 const selection = @import("selection.zig");
 
@@ -19,12 +20,16 @@ const LastRelease = struct {
 
 var last_release: ?LastRelease = null;
 
-fn findWindow(handle: x.Window) ?Window {
+fn findWindowSlot(handle: x.Window) ?*X11Window {
     for (&backend.state.window_slots, 0..) |*slot, i| {
-        if (backend.state.window_used[i] and slot.handle == handle)
-            return .{ .impl = @ptrCast(slot) };
+        if (backend.state.window_used[i] and slot.handle == handle) return slot;
     }
     return null;
+}
+
+fn findWindow(handle: x.Window) ?Window {
+    const slot = findWindowSlot(handle) orelse return null;
+    return .{ .impl = @ptrCast(slot) };
 }
 
 /// Drains every pending X11 event into the platform ring.
@@ -116,6 +121,13 @@ pub fn dispatch(event: *x.XEvent) void {
                 3 => .right,
                 else => return,
             };
+            if (event.type == x.ButtonPress) {
+                backend.state.last_button_press = .{
+                    .root_x = e.x_root,
+                    .root_y = e.y_root,
+                    .button = e.button,
+                };
+            }
             backend.pushEvent(.{ .mouse_button = .{
                 .window = window,
                 .button = button,
@@ -142,11 +154,31 @@ pub fn dispatch(event: *x.XEvent) void {
         },
         x.FocusIn, x.FocusOut => {
             const e = event.xfocus;
-            const window = findWindow(e.window) orelse return;
+            const slot = findWindowSlot(e.window) orelse return;
+            const window: Window = .{ .impl = @ptrCast(slot) };
+            const is_focused = event.type == x.FocusIn;
+            slot.focused = is_focused;
             backend.pushEvent(.{ .focus = .{
                 .window = window,
-                .focused = event.type == x.FocusIn,
+                .focused = is_focused,
             } });
+            if (slot.window_state.activated != is_focused) {
+                slot.window_state.activated = is_focused;
+                backend.pushEvent(.{ .window_state = .{
+                    .window = window,
+                    .state = slot.window_state,
+                    .capabilities = slot.wm_capabilities,
+                } });
+            }
+        },
+        x.PropertyNotify => {
+            const e = event.xproperty;
+            const slot = findWindowSlot(e.window) orelse return;
+            if (e.atom == backend.state.net_wm_state_atom) {
+                refreshNetWmState(lib, display, slot);
+            } else if (e.atom == backend.state.net_wm_allowed_actions_atom) {
+                refreshNetWmAllowedActions(lib, display, slot);
+            }
         },
         x.ConfigureNotify => {
             const e = event.xconfigure;
@@ -168,5 +200,93 @@ pub fn dispatch(event: *x.XEvent) void {
         },
         x.SelectionRequest => selection.answerRequest(&event.xselectionrequest),
         else => {},
+    }
+}
+
+fn refreshNetWmState(lib: *const @import("xlib.zig").Xlib, display: *x.Display, slot: *X11Window) void {
+    var actual_type: x.Atom = 0;
+    var actual_format: c_int = 0;
+    var nitems: c_ulong = 0;
+    var bytes_after: c_ulong = 0;
+    var prop: [*c]u8 = null;
+    const status = lib.XGetWindowProperty(
+        display,
+        slot.handle,
+        backend.state.net_wm_state_atom,
+        0,
+        64,
+        0,
+        x.XA_ATOM,
+        &actual_type,
+        &actual_format,
+        &nitems,
+        &bytes_after,
+        &prop,
+    );
+    defer if (prop != null) {
+        _ = lib.XFree(@ptrCast(prop));
+    };
+    if (status != x.Success or actual_format != 32) return;
+    const atoms: []const x.Atom = if (prop != null and nitems > 0)
+        @as([*]const x.Atom, @ptrCast(@alignCast(prop)))[0..@intCast(nitems)]
+    else
+        &.{};
+    const next_state = X11Window.parseNetWmStateAtoms(
+        atoms,
+        slot.focused,
+        backend.state.net_wm_state_max_horz_atom,
+        backend.state.net_wm_state_max_vert_atom,
+        backend.state.net_wm_state_fullscreen_atom,
+    );
+    if (!next_state.eql(slot.window_state)) {
+        slot.window_state = next_state;
+        backend.pushEvent(.{ .window_state = .{
+            .window = .{ .impl = @ptrCast(slot) },
+            .state = slot.window_state,
+            .capabilities = slot.wm_capabilities,
+        } });
+    }
+}
+
+fn refreshNetWmAllowedActions(lib: *const @import("xlib.zig").Xlib, display: *x.Display, slot: *X11Window) void {
+    var actual_type: x.Atom = 0;
+    var actual_format: c_int = 0;
+    var nitems: c_ulong = 0;
+    var bytes_after: c_ulong = 0;
+    var prop: [*c]u8 = null;
+    const status = lib.XGetWindowProperty(
+        display,
+        slot.handle,
+        backend.state.net_wm_allowed_actions_atom,
+        0,
+        64,
+        0,
+        x.XA_ATOM,
+        &actual_type,
+        &actual_format,
+        &nitems,
+        &bytes_after,
+        &prop,
+    );
+    defer if (prop != null) {
+        _ = lib.XFree(@ptrCast(prop));
+    };
+    if (status != x.Success or actual_format != 32 or prop == null or nitems == 0) return;
+    const atoms: [*]const x.Atom = @ptrCast(@alignCast(prop));
+    const next_caps = X11Window.parseNetWmAllowedActions(
+        atoms[0..@intCast(nitems)],
+        backend.state.supports_window_menu,
+        backend.state.net_wm_action_minimize_atom,
+        backend.state.net_wm_action_max_horz_atom,
+        backend.state.net_wm_action_max_vert_atom,
+        backend.state.net_wm_action_fullscreen_atom,
+    );
+    if (!next_caps.eql(slot.wm_capabilities)) {
+        slot.wm_capabilities = next_caps;
+        backend.pushEvent(.{ .window_state = .{
+            .window = .{ .impl = @ptrCast(slot) },
+            .state = slot.window_state,
+            .capabilities = slot.wm_capabilities,
+        } });
     }
 }

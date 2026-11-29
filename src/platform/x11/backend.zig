@@ -7,6 +7,7 @@ const builtin = @import("builtin");
 
 const x = @import("x11");
 const e = @import("egl");
+const chrome = @import("../../chrome.zig");
 const gl = @import("../../renderer/gl.zig");
 const Dimension = @import("../../dimension.zig").Dimension;
 const window_config = @import("../../config/window.zig");
@@ -93,6 +94,28 @@ const State = struct {
     utf8_atom: x.Atom = 0,
     targets_atom: x.Atom = 0,
     reply_atom: x.Atom = 0,
+    net_supported_atom: x.Atom = 0,
+    net_wm_moveresize_atom: x.Atom = 0,
+    net_wm_state_atom: x.Atom = 0,
+    net_wm_state_max_horz_atom: x.Atom = 0,
+    net_wm_state_max_vert_atom: x.Atom = 0,
+    net_wm_state_fullscreen_atom: x.Atom = 0,
+    net_wm_allowed_actions_atom: x.Atom = 0,
+    net_wm_action_minimize_atom: x.Atom = 0,
+    net_wm_action_max_horz_atom: x.Atom = 0,
+    net_wm_action_max_vert_atom: x.Atom = 0,
+    net_wm_action_fullscreen_atom: x.Atom = 0,
+    gtk_show_window_menu_atom: x.Atom = 0,
+    supports_window_menu: bool = false,
+    /// Root pointer coordinates and X11 button of the latest `ButtonPress`,
+    /// preserved across batched motion/release events in `Event.Ring`.
+    last_button_press: ButtonPress = .{},
+};
+
+pub const ButtonPress = struct {
+    root_x: i32 = 0,
+    root_y: i32 = 0,
+    button: u32 = 0,
 };
 
 /// Mirrors `TerminalOption.max_clipboard_bytes` (1 MiB) plus null terminator.
@@ -187,6 +210,19 @@ pub fn init(choice: Choice) error{ WaylandUnavailable, XlibUnavailable, EglUnava
     state.utf8_atom = x11_lib.XInternAtom(display, "UTF8_STRING", 0);
     state.targets_atom = x11_lib.XInternAtom(display, "TARGETS", 0);
     state.reply_atom = x11_lib.XInternAtom(display, "SAGARA_SELECTION", 0);
+    state.net_supported_atom = x11_lib.XInternAtom(display, "_NET_SUPPORTED", 0);
+    state.net_wm_moveresize_atom = x11_lib.XInternAtom(display, "_NET_WM_MOVERESIZE", 0);
+    state.net_wm_state_atom = x11_lib.XInternAtom(display, "_NET_WM_STATE", 0);
+    state.net_wm_state_max_horz_atom = x11_lib.XInternAtom(display, "_NET_WM_STATE_MAXIMIZED_HORZ", 0);
+    state.net_wm_state_max_vert_atom = x11_lib.XInternAtom(display, "_NET_WM_STATE_MAXIMIZED_VERT", 0);
+    state.net_wm_state_fullscreen_atom = x11_lib.XInternAtom(display, "_NET_WM_STATE_FULLSCREEN", 0);
+    state.net_wm_allowed_actions_atom = x11_lib.XInternAtom(display, "_NET_WM_ALLOWED_ACTIONS", 0);
+    state.net_wm_action_minimize_atom = x11_lib.XInternAtom(display, "_NET_WM_ACTION_MINIMIZE", 0);
+    state.net_wm_action_max_horz_atom = x11_lib.XInternAtom(display, "_NET_WM_ACTION_MAXIMIZE_HORZ", 0);
+    state.net_wm_action_max_vert_atom = x11_lib.XInternAtom(display, "_NET_WM_ACTION_MAXIMIZE_VERT", 0);
+    state.net_wm_action_fullscreen_atom = x11_lib.XInternAtom(display, "_NET_WM_ACTION_FULLSCREEN", 0);
+    state.gtk_show_window_menu_atom = x11_lib.XInternAtom(display, "_GTK_SHOW_WINDOW_MENU", 0);
+    state.supports_window_menu = queryNetSupported(&x11_lib, display, state.net_supported_atom, state.gtk_show_window_menu_atom);
     state.phase = .ready;
     log.info("platform: x11", .{});
 }
@@ -392,9 +428,92 @@ pub fn windowSetTitle(window: Window, title: [:0]const u8) void {
     implOf(window).setTitle(title);
 }
 
-/// Shows or hides the window manager decorations.
-pub fn windowSetDecorated(window: Window, decorated: bool) void {
-    implOf(window).setDecorated(decorated);
+/// Updates the requested decoration preference.
+pub fn windowSetDecorations(window: Window, pref: chrome.Decoration.Preference) void {
+    implOf(window).setDecorations(pref);
+}
+
+/// The active decoration mode for the window.
+pub fn windowDecorationMode(window: Window) chrome.Decoration.Mode {
+    return implOf(window).decoration_mode;
+}
+
+/// The current window-manager state flags for the window.
+pub fn windowState(window: Window) chrome.State {
+    return implOf(window).window_state;
+}
+
+/// The window-manager actions supported for the window.
+pub fn windowWmCapabilities(window: Window) chrome.Capabilities {
+    return implOf(window).wm_capabilities;
+}
+
+/// Reserved OS-drawn chrome insets (always zero on X11).
+pub fn windowChromeInsets(_: Window) chrome.Insets {
+    return .zero;
+}
+
+/// Hands off an interactive move to the window manager via `_NET_WM_MOVERESIZE`.
+pub fn windowStartMove(window: Window) void {
+    implOf(window).startMove();
+}
+
+/// Hands off an interactive edge or corner resize via `_NET_WM_MOVERESIZE`.
+pub fn windowStartResize(window: Window, edge: chrome.ResizeEdge) void {
+    implOf(window).startResize(edge);
+}
+
+/// Iconifies the window.
+pub fn windowMinimize(window: Window) void {
+    implOf(window).minimize();
+}
+
+/// Maximizes or unmaximizes the window via `_NET_WM_STATE`.
+pub fn windowSetMaximized(window: Window, maximized: bool) void {
+    implOf(window).setMaximized(maximized);
+}
+
+/// Enters or exits fullscreen mode via `_NET_WM_STATE`.
+pub fn windowSetFullscreen(window: Window, fullscreen: bool) void {
+    implOf(window).setFullscreen(fullscreen);
+}
+
+/// Opens the window manager's context menu where `_GTK_SHOW_WINDOW_MENU` is advertised.
+pub fn windowShowWindowMenu(window: Window, x_pos: f64, y_pos: f64) void {
+    implOf(window).showWindowMenu(x_pos, y_pos);
+}
+
+fn queryNetSupported(lib: *const xlib.Xlib, display: *x.Display, net_supported: x.Atom, target: x.Atom) bool {
+    if (net_supported == 0 or target == 0) return false;
+    const root = lib.XDefaultRootWindow(display);
+    var actual_type: x.Atom = 0;
+    var actual_format: c_int = 0;
+    var nitems: c_ulong = 0;
+    var bytes_after: c_ulong = 0;
+    var prop: [*c]u8 = null;
+    const status = lib.XGetWindowProperty(
+        display,
+        root,
+        net_supported,
+        0,
+        256,
+        0,
+        x.XA_ATOM,
+        &actual_type,
+        &actual_format,
+        &nitems,
+        &bytes_after,
+        &prop,
+    );
+    defer if (prop != null) {
+        _ = lib.XFree(@ptrCast(prop));
+    };
+    if (status != x.Success or actual_format != 32 or prop == null or nitems == 0) return false;
+    const atoms: [*]const x.Atom = @ptrCast(@alignCast(prop));
+    for (atoms[0..@intCast(nitems)]) |atom| {
+        if (atom == target) return true;
+    }
+    return false;
 }
 
 /// Whether the window system has asked the window to close.
@@ -473,8 +592,8 @@ pub fn windowRingBell(window: Window, volume: f32) void {
 }
 
 comptime {
-    if (@sizeOf(State) != 15_520 or @alignOf(State) != 8)
+    if (@sizeOf(State) != 16_160 or @alignOf(State) != 8)
         @compileError("x11 backend state layout changed; recheck selection buffers");
-    if (@offsetOf(State, "window_slots") != 14_872)
+    if (@offsetOf(State, "window_slots") != 14_968)
         @compileError("x11 backend window_slots offset changed");
 }

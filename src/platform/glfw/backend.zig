@@ -5,6 +5,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 
 const c = @import("glfw");
+const chrome = @import("../../chrome.zig");
 const gl = @import("../../renderer/gl.zig");
 const Dimension = @import("../../dimension.zig").Dimension;
 const window_config = @import("../../config/window.zig");
@@ -310,10 +311,65 @@ pub fn windowSetTitle(window: Window, title: [:0]const u8) void {
     implOf(window).setTitle(title);
 }
 
-/// Shows or hides the window's server-side titlebar and borders.
-pub fn windowSetDecorated(window: Window, decorated: bool) void {
-    implOf(window).setDecorated(decorated);
+/// Updates the requested decoration preference.
+pub fn windowSetDecorations(window: Window, pref: chrome.Decoration.Preference) void {
+    const impl = implOf(window);
+    const prev = impl.decoration_mode;
+    impl.setDecorations(pref);
+    if (impl.decoration_mode != prev) {
+        pushEvent(.{ .decoration_mode = .{
+            .window = window,
+            .mode = impl.decoration_mode,
+        } });
+    }
 }
+
+/// The active decoration mode for the window.
+pub fn windowDecorationMode(window: Window) chrome.Decoration.Mode {
+    return implOf(window).decoration_mode;
+}
+
+/// The current GLFW window state flags.
+pub fn windowState(window: Window) chrome.State {
+    return implOf(window).windowState();
+}
+
+/// Window-manager capabilities supported through the GLFW migration shim.
+pub fn windowWmCapabilities(_: Window) chrome.Capabilities {
+    return .{
+        .minimize = true,
+        .maximize = true,
+        .fullscreen = false,
+        .window_menu = false,
+    };
+}
+
+/// Reserved OS-drawn chrome insets (always zero on GLFW).
+pub fn windowChromeInsets(_: Window) chrome.Insets {
+    return .zero;
+}
+
+/// GLFW has no portable interactive move handoff; native backends own this.
+pub fn windowStartMove(_: Window) void {}
+
+/// GLFW has no portable interactive resize handoff; native backends own this.
+pub fn windowStartResize(_: Window, _: chrome.ResizeEdge) void {}
+
+/// Minimizes the window.
+pub fn windowMinimize(window: Window) void {
+    implOf(window).minimize();
+}
+
+/// Maximizes or restores the window.
+pub fn windowSetMaximized(window: Window, maximized: bool) void {
+    implOf(window).setMaximized(maximized);
+}
+
+/// Fullscreen toggling is owned by the native backends.
+pub fn windowSetFullscreen(_: Window, _: bool) void {}
+
+/// GLFW has no native window menu request.
+pub fn windowShowWindowMenu(_: Window, _: f64, _: f64) void {}
 
 /// Whether the window system has asked the window to close.
 pub fn windowShouldClose(window: Window) bool {

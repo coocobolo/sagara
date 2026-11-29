@@ -5,6 +5,7 @@ const std = @import("std");
 
 const x = @import("x11");
 const e = @import("egl");
+const chrome = @import("../../chrome.zig");
 const gl = @import("../../renderer/gl.zig");
 const Dimension = @import("../../dimension.zig").Dimension;
 const backend = @import("backend.zig");
@@ -19,7 +20,7 @@ pub const InitOption = struct {
     width: u16,
     height: u16,
     title: [:0]const u8,
-    decorated: bool = true,
+    decorations: chrome.Decoration.Preference = .auto,
 };
 
 handle: x.Window,
@@ -31,6 +32,9 @@ cursors: [@typeInfo(Window.PointerShape).@"enum".fields.len]x.Cursor = @splat(0)
 hidden_cursor: x.Cursor = 0,
 should_close: bool = false,
 focused: bool = false,
+window_state: chrome.State = .empty,
+wm_capabilities: chrome.Capabilities = .default,
+decoration_mode: chrome.Decoration.Mode = .server,
 pointer_visible: bool = true,
 pointer_shape: Window.PointerShape = .arrow,
 
@@ -57,10 +61,11 @@ pub fn init(self: *X11Window, option: InitOption) error{ WindowCreatedFailed, Su
     setWindowProperties(lib, display, handle, option.title);
     _ = lib.XSelectInput(display, handle, x.StructureNotifyMask | x.KeyPressMask | x.KeyReleaseMask |
         x.ButtonPressMask | x.ButtonReleaseMask | x.PointerMotionMask | x.EnterWindowMask |
-        x.LeaveWindowMask | x.FocusChangeMask);
+        x.LeaveWindowMask | x.FocusChangeMask | x.PropertyChangeMask);
     const protocols = [_]x.Atom{backend.state.wm_delete_atom};
     _ = lib.XChangeProperty(display, handle, backend.state.wm_protocols_atom, x.XA_ATOM, 32, x.PropModeReplace, @ptrCast(&protocols), 1);
-    if (!option.decorated) applyDecoratedHint(lib, display, handle, false);
+    const initial_mode = chrome.Decoration.resolveWithServer(option.decorations);
+    if (initial_mode != .server) applyDecoratedHint(lib, display, handle, false);
     _ = lib.XMapWindow(display, handle);
     _ = lib.XSync(display, 0);
 
@@ -92,7 +97,18 @@ pub fn init(self: *X11Window, option: InitOption) error{ WindowCreatedFailed, Su
         backend.state.test_surface = surface;
     }
 
-    self.* = .{ .handle = handle, .surface = surface, .context = context };
+    self.* = .{
+        .handle = handle,
+        .surface = surface,
+        .context = context,
+        .decoration_mode = initial_mode,
+        .wm_capabilities = .{
+            .minimize = true,
+            .maximize = true,
+            .fullscreen = true,
+            .window_menu = backend.state.supports_window_menu,
+        },
+    };
 }
 
 /// Standard properties GLFW sets on X11: tooling locates a window by
@@ -138,12 +154,184 @@ pub fn setTitle(self: *X11Window, title: [:0]const u8) void {
     _ = lib.XChangeProperty(display, self.handle, lib.XInternAtom(display, "_NET_WM_NAME", 0), backend.state.utf8_atom, 8, x.PropModeReplace, @ptrCast(title.ptr), @intCast(title.len));
 }
 
-/// Shows or hides window manager decorations via `_MOTIF_WM_HINTS`.
-pub fn setDecorated(self: *const X11Window, decorated: bool) void {
+/// Updates the requested decoration preference via `_MOTIF_WM_HINTS`.
+pub fn setDecorations(self: *X11Window, pref: chrome.Decoration.Preference) void {
     const lib = &backend.state.x11.?;
     const display = backend.state.display.?;
-    applyDecoratedHint(lib, display, self.handle, decorated);
+    const next_mode = chrome.Decoration.resolveWithServer(pref);
+    applyDecoratedHint(lib, display, self.handle, next_mode == .server);
     _ = lib.XFlush(display);
+    if (next_mode != self.decoration_mode) {
+        self.decoration_mode = next_mode;
+        backend.pushEvent(.{ .decoration_mode = .{
+            .window = .{ .impl = @ptrCast(self) },
+            .mode = next_mode,
+        } });
+    }
+}
+
+/// Maps a neutral resize edge to the EWMH `_NET_WM_MOVERESIZE` direction code.
+pub fn moveResizeDirection(edge: chrome.ResizeEdge) c_long {
+    return switch (edge) {
+        .top_left => 0,
+        .top => 1,
+        .top_right => 2,
+        .right => 3,
+        .bottom_right => 4,
+        .bottom => 5,
+        .bottom_left => 6,
+        .left => 7,
+    };
+}
+
+/// Hands off an interactive window move to the window manager via `_NET_WM_MOVERESIZE`.
+pub fn startMove(self: *const X11Window) void {
+    self.sendMoveResize(8);
+}
+
+/// Hands off an interactive edge or corner resize via `_NET_WM_MOVERESIZE`.
+pub fn startResize(self: *const X11Window, edge: chrome.ResizeEdge) void {
+    self.sendMoveResize(moveResizeDirection(edge));
+}
+
+fn sendMoveResize(self: *const X11Window, direction: c_long) void {
+    const lib = &backend.state.x11.?;
+    const display = backend.state.display.?;
+    const atom = backend.state.net_wm_moveresize_atom;
+    if (atom == 0) return;
+    const press = backend.state.last_button_press;
+    if (press.button == 0) return;
+    _ = lib.XUngrabPointer(display, x.CurrentTime);
+    var ev = std.mem.zeroes(x.XEvent);
+    ev.xclient.type = x.ClientMessage;
+    ev.xclient.window = self.handle;
+    ev.xclient.message_type = atom;
+    ev.xclient.format = 32;
+    ev.xclient.data.l[0] = press.root_x;
+    ev.xclient.data.l[1] = press.root_y;
+    ev.xclient.data.l[2] = direction;
+    ev.xclient.data.l[3] = @intCast(press.button);
+    ev.xclient.data.l[4] = 1; // normal application source indication
+    const root = lib.XDefaultRootWindow(display);
+    _ = lib.XSendEvent(display, root, 0, x.SubstructureRedirectMask | x.SubstructureNotifyMask, &ev);
+    _ = lib.XFlush(display);
+}
+
+/// Iconifies the window.
+pub fn minimize(self: *const X11Window) void {
+    const lib = &backend.state.x11.?;
+    const display = backend.state.display.?;
+    _ = lib.XIconifyWindow(display, self.handle, lib.XDefaultScreen(display));
+    _ = lib.XFlush(display);
+}
+
+/// Maximizes or unmaximizes the window via `_NET_WM_STATE`.
+pub fn setMaximized(self: *const X11Window, maximized: bool) void {
+    self.sendNetWmState(
+        if (maximized) 1 else 0,
+        backend.state.net_wm_state_max_horz_atom,
+        backend.state.net_wm_state_max_vert_atom,
+    );
+}
+
+/// Enters or exits fullscreen mode via `_NET_WM_STATE`.
+pub fn setFullscreen(self: *const X11Window, fullscreen: bool) void {
+    self.sendNetWmState(
+        if (fullscreen) 1 else 0,
+        backend.state.net_wm_state_fullscreen_atom,
+        0,
+    );
+}
+
+fn sendNetWmState(self: *const X11Window, action: c_long, prop1: x.Atom, prop2: x.Atom) void {
+    const lib = &backend.state.x11.?;
+    const display = backend.state.display.?;
+    const atom = backend.state.net_wm_state_atom;
+    if (atom == 0 or prop1 == 0) return;
+    var ev = std.mem.zeroes(x.XEvent);
+    ev.xclient.type = x.ClientMessage;
+    ev.xclient.window = self.handle;
+    ev.xclient.message_type = atom;
+    ev.xclient.format = 32;
+    ev.xclient.data.l[0] = action;
+    ev.xclient.data.l[1] = @intCast(prop1);
+    ev.xclient.data.l[2] = @intCast(prop2);
+    ev.xclient.data.l[3] = 1;
+    const root = lib.XDefaultRootWindow(display);
+    _ = lib.XSendEvent(display, root, 0, x.SubstructureRedirectMask | x.SubstructureNotifyMask, &ev);
+    _ = lib.XFlush(display);
+}
+
+/// Opens the window manager's context menu where `_GTK_SHOW_WINDOW_MENU` is advertised.
+pub fn showWindowMenu(self: *const X11Window, _: f64, _: f64) void {
+    if (!self.wm_capabilities.window_menu) return;
+    const lib = &backend.state.x11.?;
+    const display = backend.state.display.?;
+    const atom = backend.state.gtk_show_window_menu_atom;
+    if (atom == 0) return;
+    const press = backend.state.last_button_press;
+    var ev = std.mem.zeroes(x.XEvent);
+    ev.xclient.type = x.ClientMessage;
+    ev.xclient.window = self.handle;
+    ev.xclient.message_type = atom;
+    ev.xclient.format = 32;
+    ev.xclient.data.l[0] = 0; // device id
+    ev.xclient.data.l[1] = press.root_x;
+    ev.xclient.data.l[2] = press.root_y;
+    const root = lib.XDefaultRootWindow(display);
+    _ = lib.XSendEvent(display, root, 0, x.SubstructureRedirectMask | x.SubstructureNotifyMask, &ev);
+    _ = lib.XFlush(display);
+}
+
+/// Parses a `_NET_WM_STATE` atom slice into maximized/fullscreen flags while
+/// preserving the caller's current `activated` flag.
+pub fn parseNetWmStateAtoms(
+    atoms: []const x.Atom,
+    activated: bool,
+    max_horz: x.Atom,
+    max_vert: x.Atom,
+    fullscreen: x.Atom,
+) chrome.State {
+    var has_h = false;
+    var has_v = false;
+    var has_fs = false;
+    for (atoms) |atom| {
+        if (max_horz != 0 and atom == max_horz) has_h = true;
+        if (max_vert != 0 and atom == max_vert) has_v = true;
+        if (fullscreen != 0 and atom == fullscreen) has_fs = true;
+    }
+    return .{
+        .activated = activated,
+        .maximized = has_h and has_v,
+        .fullscreen = has_fs,
+    };
+}
+
+/// Parses a `_NET_WM_ALLOWED_ACTIONS` atom slice into `chrome.Capabilities`.
+pub fn parseNetWmAllowedActions(
+    atoms: []const x.Atom,
+    supports_window_menu: bool,
+    act_min: x.Atom,
+    act_max_h: x.Atom,
+    act_max_v: x.Atom,
+    act_fs: x.Atom,
+) chrome.Capabilities {
+    var can_min = false;
+    var can_max_h = false;
+    var can_max_v = false;
+    var can_fs = false;
+    for (atoms) |atom| {
+        if (act_min != 0 and atom == act_min) can_min = true;
+        if (act_max_h != 0 and atom == act_max_h) can_max_h = true;
+        if (act_max_v != 0 and atom == act_max_v) can_max_v = true;
+        if (act_fs != 0 and atom == act_fs) can_fs = true;
+    }
+    return .{
+        .minimize = can_min,
+        .maximize = can_max_h and can_max_v,
+        .fullscreen = can_fs,
+        .window_menu = supports_window_menu,
+    };
 }
 
 fn applyDecoratedHint(lib: *const xlib.Xlib, display: *x.Display, handle: x.Window, decorated: bool) void {
@@ -227,6 +415,14 @@ fn shapeCursor(self: *X11Window, shape: Window.PointerShape) x.Cursor {
             .arrow => x.XC_arrow,
             .hand => x.XC_hand2,
             .text => x.XC_xterm,
+            .n_resize => x.XC_top_side,
+            .s_resize => x.XC_bottom_side,
+            .e_resize => x.XC_right_side,
+            .w_resize => x.XC_left_side,
+            .ne_resize => x.XC_top_right_corner,
+            .nw_resize => x.XC_top_left_corner,
+            .se_resize => x.XC_bottom_right_corner,
+            .sw_resize => x.XC_bottom_left_corner,
         };
         self.cursors[index] = backend.state.x11.?.XCreateFontCursor(backend.state.display.?, font_shape);
     }
@@ -349,7 +545,7 @@ pub fn ringBell(self: *const X11Window, volume: f32) void {
 }
 
 comptime {
-    if (@sizeOf(X11Window) != 72 or @alignOf(X11Window) != 8)
+    if (@sizeOf(X11Window) != 136 or @alignOf(X11Window) != 8)
         @compileError("x11.X11Window layout changed; recheck backend slots");
     if (@offsetOf(X11Window, "cursors") != 32)
         @compileError("x11.X11Window cursors offset changed");

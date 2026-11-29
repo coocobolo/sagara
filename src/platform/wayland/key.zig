@@ -92,6 +92,14 @@ pub fn cursorShape(shape: Window.PointerShape) u32 {
         .arrow => proto.cursor_shape_device.shape_default,
         .hand => proto.cursor_shape_device.shape_pointer,
         .text => proto.cursor_shape_device.shape_text,
+        .n_resize => proto.cursor_shape_device.shape_n_resize,
+        .s_resize => proto.cursor_shape_device.shape_s_resize,
+        .e_resize => proto.cursor_shape_device.shape_e_resize,
+        .w_resize => proto.cursor_shape_device.shape_w_resize,
+        .ne_resize => proto.cursor_shape_device.shape_ne_resize,
+        .nw_resize => proto.cursor_shape_device.shape_nw_resize,
+        .se_resize => proto.cursor_shape_device.shape_se_resize,
+        .sw_resize => proto.cursor_shape_device.shape_sw_resize,
     };
 }
 

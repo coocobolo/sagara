@@ -8,6 +8,7 @@ const builtin = @import("builtin");
 const e = @import("egl");
 const w = @import("wayland");
 const gl = @import("../../renderer/gl.zig");
+const chrome = @import("../../chrome.zig");
 const Dimension = @import("../../dimension.zig").Dimension;
 const window_config = @import("../../config/window.zig");
 const input_key = @import("../../input/key.zig");
@@ -586,9 +587,59 @@ pub fn windowSetTitle(window: Window, title: [:0]const u8) void {
     fromHandle(window).setTitle(title);
 }
 
-/// Requests server-side or client-side decorations.
-pub fn windowSetDecorated(window: Window, decorated: bool) void {
-    fromHandle(window).setDecorated(decorated);
+/// Updates the requested decoration preference.
+pub fn windowSetDecorations(window: Window, pref: chrome.Decoration.Preference) void {
+    fromHandle(window).setDecorations(pref);
+}
+
+/// The active decoration mode resolved with the compositor.
+pub fn windowDecorationMode(window: Window) chrome.Decoration.Mode {
+    return fromHandle(window).decoration_mode;
+}
+
+/// The current compositor state flags for the window.
+pub fn windowState(window: Window) chrome.State {
+    return fromHandle(window).window_state;
+}
+
+/// The compositor-advertised window-manager capabilities.
+pub fn windowWmCapabilities(window: Window) chrome.Capabilities {
+    return fromHandle(window).wm_capabilities;
+}
+
+/// Reserved OS-drawn chrome insets (always zero on Wayland).
+pub fn windowChromeInsets(_: Window) chrome.Insets {
+    return .zero;
+}
+
+/// Hands off an interactive window move to the compositor.
+pub fn windowStartMove(window: Window) void {
+    fromHandle(window).startMove();
+}
+
+/// Hands off an interactive edge or corner resize to the compositor.
+pub fn windowStartResize(window: Window, edge: chrome.ResizeEdge) void {
+    fromHandle(window).startResize(edge);
+}
+
+/// Requests the compositor to minimize the window.
+pub fn windowMinimize(window: Window) void {
+    fromHandle(window).minimize();
+}
+
+/// Requests the compositor to maximize or restore the window.
+pub fn windowSetMaximized(window: Window, maximized: bool) void {
+    fromHandle(window).setMaximized(maximized);
+}
+
+/// Requests the compositor to enter or exit fullscreen mode.
+pub fn windowSetFullscreen(window: Window, fullscreen: bool) void {
+    fromHandle(window).setFullscreen(fullscreen);
+}
+
+/// Opens the compositor's native window menu at logical coordinates `(x, y)`.
+pub fn windowShowWindowMenu(window: Window, x: f64, y: f64) void {
+    fromHandle(window).showWindowMenu(x, y);
 }
 
 /// Whether the compositor has asked the window to close.

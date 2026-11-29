@@ -4,6 +4,7 @@
 //! to that backend.
 
 const backend = @import("backend.zig").selected;
+const chrome = @import("../chrome.zig");
 const Dimension = @import("../dimension.zig").Dimension;
 
 const Window = @This();
@@ -13,6 +14,28 @@ pub const PointerShape = enum(u8) {
     arrow,
     hand,
     text,
+    n_resize,
+    s_resize,
+    e_resize,
+    w_resize,
+    ne_resize,
+    nw_resize,
+    se_resize,
+    sw_resize,
+
+    /// The resize cursor corresponding to a window edge or corner.
+    pub fn fromResizeEdge(edge: chrome.ResizeEdge) PointerShape {
+        return switch (edge) {
+            .top => .n_resize,
+            .bottom => .s_resize,
+            .left => .w_resize,
+            .right => .e_resize,
+            .top_left => .nw_resize,
+            .top_right => .ne_resize,
+            .bottom_left => .sw_resize,
+            .bottom_right => .se_resize,
+        };
+    }
 };
 
 impl: *anyopaque,
@@ -28,7 +51,7 @@ pub const Options = struct {
     width: u16,
     height: u16,
     title: [:0]const u8,
-    decorated: bool = true,
+    decorations: chrome.Decoration.Preference = .auto,
 };
 
 /// Destroys the window and releases its backend slot.
@@ -51,9 +74,59 @@ pub fn setTitle(self: Window, title: [:0]const u8) void {
     backend.windowSetTitle(self, title);
 }
 
-/// Shows or hides the window's server-side titlebar and borders where supported.
-pub fn setDecorated(self: Window, decorated: bool) void {
-    backend.windowSetDecorated(self, decorated);
+/// Updates the requested decoration preference where supported.
+pub fn setDecorations(self: Window, pref: chrome.Decoration.Preference) void {
+    backend.windowSetDecorations(self, pref);
+}
+
+/// The active decoration mode resolved by the backend and compositor.
+pub fn decorationMode(self: Window) chrome.Decoration.Mode {
+    return backend.windowDecorationMode(self);
+}
+
+/// The current compositor/window-manager state flags for the window.
+pub fn windowState(self: Window) chrome.State {
+    return backend.windowState(self);
+}
+
+/// The window-manager actions supported for the window.
+pub fn wmCapabilities(self: Window) chrome.Capabilities {
+    return backend.windowWmCapabilities(self);
+}
+
+/// Logical-pixel insets reserved for OS-drawn chrome elements (e.g. macOS traffic lights).
+pub fn chromeInsets(self: Window) chrome.Insets {
+    return backend.windowChromeInsets(self);
+}
+
+/// Hands off an interactive window move to the compositor or window manager.
+pub fn startMove(self: Window) void {
+    backend.windowStartMove(self);
+}
+
+/// Hands off an interactive edge or corner resize to the compositor or window manager.
+pub fn startResize(self: Window, edge: chrome.ResizeEdge) void {
+    backend.windowStartResize(self, edge);
+}
+
+/// Minimizes or iconifies the window where supported.
+pub fn minimize(self: Window) void {
+    backend.windowMinimize(self);
+}
+
+/// Maximizes or unmaximizes the window where supported.
+pub fn setMaximized(self: Window, maximized: bool) void {
+    backend.windowSetMaximized(self, maximized);
+}
+
+/// Enters or exits fullscreen mode where supported.
+pub fn setFullscreen(self: Window, fullscreen: bool) void {
+    backend.windowSetFullscreen(self, fullscreen);
+}
+
+/// Opens the native window-manager context menu at the given logical coordinates.
+pub fn showWindowMenu(self: Window, x: f64, y: f64) void {
+    backend.windowShowWindowMenu(self, x, y);
 }
 
 /// Whether the window system has asked the window to close.

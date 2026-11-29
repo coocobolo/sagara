@@ -4,6 +4,9 @@ const std = @import("std");
 const testing = std.testing;
 
 const backend = @import("backend.zig");
+const chrome = @import("../../chrome.zig");
+const proto = @import("proto.zig");
+const WaylandWindow = @import("WaylandWindow.zig");
 
 const selected = @import("build_options").platform_backend;
 const selected_wayland = std.mem.eql(u8, selected, "wayland");
@@ -60,4 +63,40 @@ test "Wayland window lifecycle: create, title, size, wakeup, poll, destroy" {
     backend.waitEvents(10.0);
     backend.pollEvents();
     backend.windowSwapBuffers(win);
+}
+
+test "Wayland: toplevel states, capabilities, and decoration configure resolution" {
+    const st = WaylandWindow.parseToplevelStates(&.{
+        proto.xdg_toplevel.state_activated,
+        proto.xdg_toplevel.state_maximized,
+        proto.xdg_toplevel.state_tiled_left,
+    });
+    try testing.expect(st.activated);
+    try testing.expect(st.maximized);
+    try testing.expect(!st.fullscreen);
+    try testing.expect(st.tiled_left);
+    try testing.expect(!st.isResizableChrome());
+
+    const caps = WaylandWindow.parseWmCapabilities(&.{
+        proto.xdg_toplevel.wm_capability_fullscreen,
+        proto.xdg_toplevel.wm_capability_window_menu,
+    });
+    try testing.expect(!caps.minimize);
+    try testing.expect(!caps.maximize);
+    try testing.expect(caps.fullscreen);
+    try testing.expect(caps.window_menu);
+
+    try testing.expectEqual(
+        chrome.Decoration.Mode.server,
+        WaylandWindow.resolveDecorationConfigure(.auto, proto.xdg_toplevel_decoration.mode_server_side),
+    );
+    try testing.expectEqual(
+        chrome.Decoration.Mode.client,
+        WaylandWindow.resolveDecorationConfigure(.auto, proto.xdg_toplevel_decoration.mode_client_side),
+    );
+    try testing.expectEqual(
+        chrome.Decoration.Mode.none,
+        WaylandWindow.resolveDecorationConfigure(.none, proto.xdg_toplevel_decoration.mode_client_side),
+    );
+    try testing.expectEqual(proto.xdg_toplevel.resize_edge_bottom_right, WaylandWindow.resizeEdgeWire(.bottom_right));
 }

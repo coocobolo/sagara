@@ -92,9 +92,38 @@ pub const xdg_toplevel = struct {
     pub const destroy: u32 = 0;
     pub const set_title: u32 = 2;
     pub const set_app_id: u32 = 3;
+    pub const show_window_menu: u32 = 4;
+    pub const move: u32 = 5;
+    pub const resize: u32 = 6;
     pub const set_min_size: u32 = 8;
+    pub const set_maximized: u32 = 9;
+    pub const unset_maximized: u32 = 10;
+    pub const set_fullscreen: u32 = 11;
+    pub const unset_fullscreen: u32 = 12;
+    pub const set_minimized: u32 = 13;
 
+    pub const state_maximized: u32 = 1;
+    pub const state_fullscreen: u32 = 2;
+    pub const state_resizing: u32 = 3;
     pub const state_activated: u32 = 4;
+    pub const state_tiled_left: u32 = 5;
+    pub const state_tiled_right: u32 = 6;
+    pub const state_tiled_top: u32 = 7;
+    pub const state_tiled_bottom: u32 = 8;
+
+    pub const resize_edge_top: u32 = 1;
+    pub const resize_edge_bottom: u32 = 2;
+    pub const resize_edge_left: u32 = 4;
+    pub const resize_edge_top_left: u32 = 5;
+    pub const resize_edge_bottom_left: u32 = 6;
+    pub const resize_edge_right: u32 = 8;
+    pub const resize_edge_top_right: u32 = 9;
+    pub const resize_edge_bottom_right: u32 = 10;
+
+    pub const wm_capability_window_menu: u32 = 1;
+    pub const wm_capability_maximize: u32 = 2;
+    pub const wm_capability_fullscreen: u32 = 3;
+    pub const wm_capability_minimize: u32 = 4;
 
     pub const Listener = extern struct {
         configure: *const fn (?*anyopaque, ?*wl.Proxy, i32, i32, ?*w.wl_array) callconv(.c) void,
@@ -195,6 +224,14 @@ pub const cursor_shape_device = struct {
     pub const shape_default: u32 = 1;
     pub const shape_pointer: u32 = 4;
     pub const shape_text: u32 = 9;
+    pub const shape_e_resize: u32 = 18;
+    pub const shape_n_resize: u32 = 19;
+    pub const shape_ne_resize: u32 = 20;
+    pub const shape_nw_resize: u32 = 21;
+    pub const shape_s_resize: u32 = 22;
+    pub const shape_se_resize: u32 = 23;
+    pub const shape_sw_resize: u32 = 24;
+    pub const shape_w_resize: u32 = 25;
 };
 
 /// wp_fractional_scale_manager_v1 requests.

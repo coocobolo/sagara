@@ -35,6 +35,10 @@ pub const Seat = struct {
     pending_scroll: ?Scroll = null,
     repeat_next_ns: i64 = 0,
     last_serial: u32 = 0,
+    /// Serial of the latest pointer button press, preserved across batched
+    /// release/leave/keyboard events in `Event.Ring` for `xdg_toplevel.move`,
+    /// `resize`, and `show_window_menu`.
+    last_button_press_serial: u32 = 0,
     pointer_enter_serial: u32 = 0,
     repeat_rate_hz: u32 = 25,
     repeat_delay_ms: u32 = 400,
@@ -488,6 +492,9 @@ fn onPointerButton(
 ) callconv(.c) void {
     const self: *Seat = @ptrCast(@alignCast(data.?));
     self.last_serial = serial;
+    if (btn_state == proto.pointer.button_state_pressed) {
+        self.last_button_press_serial = serial;
+    }
     const win = self.ptr_focus orelse return;
     const btn = key.mouseButton(button_code) orelse return;
     backend.pushEvent(.{ .mouse_button = .{

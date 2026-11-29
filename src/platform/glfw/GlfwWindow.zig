@@ -5,6 +5,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 
 const c = @import("glfw");
+const chrome = @import("../../chrome.zig");
 const gl = @import("../../renderer/gl.zig");
 const Dimension = @import("../../dimension.zig").Dimension;
 const Window = @import("../Window.zig");
@@ -54,7 +55,7 @@ pub const InitOption = struct {
     width: u16,
     height: u16,
     title: [:0]const u8,
-    decorated: bool = true,
+    decorations: chrome.Decoration.Preference = .auto,
 };
 
 /// A GLFW window and the state that belongs to it.
@@ -66,13 +67,15 @@ xlib: union(enum) { unloaded, loaded: Xlib, failed } = .unloaded,
 silent_bell_logged: bool = false,
 no_primary_logged: bool = false,
 pointer_visible: bool = true,
+decoration_mode: chrome.Decoration.Mode = .server,
 cursors: [@typeInfo(Window.PointerShape).@"enum".fields.len]?*c.GLFWcursor = @splat(null),
 pointer_shape: Window.PointerShape = .arrow,
 
 /// Creates a window in place with a GL context and loads GLAD through the
 /// given loader. The window is destroyed on every failure path.
 pub fn init(self: *GlfwWindow, option: InitOption, loader: gl.GLADloadproc) error{ WindowCreatedFailed, GladLoadFailed }!void {
-    c.glfwWindowHint(c.GLFW_DECORATED, if (option.decorated) c.GLFW_TRUE else c.GLFW_FALSE);
+    const initial_mode = chrome.Decoration.resolveWithServer(option.decorations);
+    c.glfwWindowHint(c.GLFW_DECORATED, if (initial_mode == .server) c.GLFW_TRUE else c.GLFW_FALSE);
     c.glfwWindowHint(c.GLFW_RESIZABLE, c.GLFW_TRUE);
     c.glfwWindowHint(c.GLFW_FOCUSED, c.GLFW_TRUE);
     c.glfwWindowHint(c.GLFW_TRANSPARENT_FRAMEBUFFER, c.GLFW_TRUE);
@@ -106,7 +109,10 @@ pub fn init(self: *GlfwWindow, option: InitOption, loader: gl.GLADloadproc) erro
         log.warn("OpenGL {d}.{d} is a compatibility context, not the core profile the renderer targets; profile mask 0x{x}", .{ major, minor, @as(u32, @bitCast(profile)) });
     }
 
-    self.* = .{ .handle = handle };
+    self.* = .{
+        .handle = handle,
+        .decoration_mode = initial_mode,
+    };
     c.glfwSetWindowUserPointer(handle, @ptrCast(self));
 }
 
@@ -146,9 +152,34 @@ pub fn setShouldClose(self: *const GlfwWindow, set: bool) void {
     c.glfwSetWindowShouldClose(self.handle, if (set) c.GLFW_TRUE else c.GLFW_FALSE);
 }
 
-/// Shows or hides the window's server-side titlebar and borders.
-pub fn setDecorated(self: *const GlfwWindow, decorated: bool) void {
-    c.glfwSetWindowAttrib(self.handle, c.GLFW_DECORATED, if (decorated) c.GLFW_TRUE else c.GLFW_FALSE);
+/// Updates the requested decoration preference.
+pub fn setDecorations(self: *GlfwWindow, pref: chrome.Decoration.Preference) void {
+    const next_mode = chrome.Decoration.resolveWithServer(pref);
+    c.glfwSetWindowAttrib(self.handle, c.GLFW_DECORATED, if (next_mode == .server) c.GLFW_TRUE else c.GLFW_FALSE);
+    self.decoration_mode = next_mode;
+}
+
+/// The current GLFW window state flags.
+pub fn windowState(self: *const GlfwWindow) chrome.State {
+    return .{
+        .activated = self.focused(),
+        .maximized = c.glfwGetWindowAttrib(self.handle, c.GLFW_MAXIMIZED) == c.GLFW_TRUE,
+        .fullscreen = c.glfwGetWindowMonitor(self.handle) != null,
+    };
+}
+
+/// Minimizes the window.
+pub fn minimize(self: *const GlfwWindow) void {
+    c.glfwIconifyWindow(self.handle);
+}
+
+/// Maximizes or restores the window.
+pub fn setMaximized(self: *const GlfwWindow, maximized: bool) void {
+    if (maximized) {
+        c.glfwMaximizeWindow(self.handle);
+    } else {
+        c.glfwRestoreWindow(self.handle);
+    }
 }
 
 /// Presents the rendered frame.
@@ -201,6 +232,10 @@ pub fn setPointerShape(self: *GlfwWindow, shape: Window.PointerShape) void {
             .arrow => unreachable,
             .hand => c.GLFW_POINTING_HAND_CURSOR,
             .text => c.GLFW_IBEAM_CURSOR,
+            .n_resize, .s_resize => c.GLFW_RESIZE_NS_CURSOR,
+            .e_resize, .w_resize => c.GLFW_RESIZE_EW_CURSOR,
+            .ne_resize, .sw_resize => c.GLFW_RESIZE_NESW_CURSOR,
+            .nw_resize, .se_resize => c.GLFW_RESIZE_NWSE_CURSOR,
         });
         if (slot.* == null) return;
     }

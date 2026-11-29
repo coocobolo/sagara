@@ -6,6 +6,7 @@ const std = @import("std");
 
 const Key = @import("../input/key.zig").Key;
 const Modifiers = @import("../input/key.zig").Modifiers;
+const chrome = @import("../chrome.zig");
 const Window = @import("Window.zig");
 
 /// Key press, release or auto-repeat. GLFW reports repeat as a press today;
@@ -94,6 +95,19 @@ pub const CloseEvent = struct {
     window: Window,
 };
 
+/// Updated compositor/window-manager state and capabilities for a window.
+pub const WindowStateEvent = struct {
+    window: Window,
+    state: chrome.State,
+    capabilities: chrome.Capabilities,
+};
+
+/// Active decoration mode reported after negotiation with the compositor.
+pub const DecorationModeEvent = struct {
+    window: Window,
+    mode: chrome.Decoration.Mode,
+};
+
 /// An event from a backend. Every variant names the window it belongs to.
 pub const Event = union(enum) {
     key: KeyEvent,
@@ -107,6 +121,8 @@ pub const Event = union(enum) {
     framebuffer_size: FramebufferSizeEvent,
     content_scale: ContentScaleEvent,
     close: CloseEvent,
+    window_state: WindowStateEvent,
+    decoration_mode: DecorationModeEvent,
 };
 
 /// Power of two, so the indices wrap with a mask. Fixed storage keeps event

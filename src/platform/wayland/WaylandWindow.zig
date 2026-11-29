@@ -6,6 +6,7 @@ const std = @import("std");
 
 const e = @import("egl");
 const w = @import("wayland");
+const chrome = @import("../../chrome.zig");
 const gl = @import("../../renderer/gl.zig");
 const Dimension = @import("../../dimension.zig").Dimension;
 const Window = @import("../Window.zig");
@@ -34,7 +35,12 @@ scale: f32 = 1.0,
 configured: bool = false,
 should_close: bool = false,
 focused: bool = false,
-pending_activated: bool = false,
+window_state: chrome.State = .empty,
+pending_state: chrome.State = .empty,
+wm_capabilities: chrome.Capabilities = .default,
+decoration_pref: chrome.Decoration.Preference = .auto,
+decoration_mode: chrome.Decoration.Mode = .client,
+pending_decoration_mode: ?chrome.Decoration.Mode = null,
 pointer_visible: bool = true,
 pointer_shape: Window.PointerShape = .arrow,
 
@@ -43,7 +49,7 @@ pub const InitOption = struct {
     width: u16,
     height: u16,
     title: [:0]const u8,
-    decorated: bool = true,
+    decorations: chrome.Decoration.Preference = .auto,
 };
 
 pub const Error = error{
@@ -68,6 +74,8 @@ pub fn init(self: *WaylandWindow, option: InitOption) Error!void {
     self.* = .{
         .logical_width = @max(@as(u32, option.width), 1),
         .logical_height = @max(@as(u32, option.height), 1),
+        .decoration_pref = option.decorations,
+        .decoration_mode = chrome.Decoration.resolveWithoutServer(option.decorations),
     };
 
     const surf = wl_lib.wl_proxy_marshal_flags(
@@ -138,10 +146,8 @@ pub fn init(self: *WaylandWindow, option: InitOption) Error!void {
         )) |deco| {
             self.xdg_decoration = deco;
             _ = wl_lib.wl_proxy_add_listener(deco, @ptrCast(@constCast(&xdg_decoration_listener)), self);
-            const mode = if (option.decorated)
-                proto.xdg_toplevel_decoration.mode_server_side
-            else
-                proto.xdg_toplevel_decoration.mode_client_side;
+            self.decoration_mode = chrome.Decoration.resolveWithServer(option.decorations);
+            const mode = decorationWireMode(option.decorations);
             _ = wl_lib.wl_proxy_marshal_flags(
                 deco,
                 proto.xdg_toplevel_decoration.set_mode,
@@ -299,25 +305,190 @@ pub fn setTitle(self: *WaylandWindow, title: [:0]const u8) void {
     if (backend.state.display) |dpy| _ = wl_lib.wl_display_flush(dpy);
 }
 
-/// Requests server-side decorations (`decorated == true`) or borderless client-side mode.
-pub fn setDecorated(self: *WaylandWindow, decorated: bool) void {
-    const wl_lib = &backend.state.wl.?;
-    const deco = self.xdg_decoration orelse return;
-    const mode = if (decorated)
-        proto.xdg_toplevel_decoration.mode_server_side
-    else
-        proto.xdg_toplevel_decoration.mode_client_side;
-    _ = wl_lib.wl_proxy_marshal_flags(
-        deco,
-        proto.xdg_toplevel_decoration.set_mode,
-        null,
-        wl_lib.wl_proxy_get_version(deco),
-        0,
-        mode,
-    );
-    if (self.wl_surface) |surf| {
-        _ = wl_lib.wl_proxy_marshal_flags(surf, proto.surface.commit, null, wl_lib.wl_proxy_get_version(surf), 0);
+fn decorationWireMode(pref: chrome.Decoration.Preference) u32 {
+    return switch (pref) {
+        .auto, .server => proto.xdg_toplevel_decoration.mode_server_side,
+        .client, .none => proto.xdg_toplevel_decoration.mode_client_side,
+    };
+}
+
+/// Resolves the compositor-reported `zxdg_toplevel_decoration_v1` mode against
+/// the user's preference (`none` stays borderless even when the compositor asks
+/// for client-side decorations).
+pub fn resolveDecorationConfigure(pref: chrome.Decoration.Preference, wire_mode: u32) chrome.Decoration.Mode {
+    if (pref == .none) return .none;
+    if (wire_mode == proto.xdg_toplevel_decoration.mode_server_side) {
+        return if (pref == .client) .client else .server;
     }
+    return chrome.Decoration.resolveWithoutServer(pref);
+}
+
+/// Updates the requested decoration preference and notifies the compositor.
+pub fn setDecorations(self: *WaylandWindow, pref: chrome.Decoration.Preference) void {
+    self.decoration_pref = pref;
+    const wl_lib = &backend.state.wl.?;
+    if (self.xdg_decoration) |deco| {
+        const mode = decorationWireMode(pref);
+        _ = wl_lib.wl_proxy_marshal_flags(
+            deco,
+            proto.xdg_toplevel_decoration.set_mode,
+            null,
+            wl_lib.wl_proxy_get_version(deco),
+            0,
+            mode,
+        );
+        if (self.wl_surface) |surf| {
+            _ = wl_lib.wl_proxy_marshal_flags(surf, proto.surface.commit, null, wl_lib.wl_proxy_get_version(surf), 0);
+        }
+        if (backend.state.display) |dpy| _ = wl_lib.wl_display_flush(dpy);
+        // Immediate local fallback for `.none`/`.client` when the compositor
+        // already uses client-side mode and may not send a new configure.
+        const next_mode: chrome.Decoration.Mode = switch (pref) {
+            .none => .none,
+            .client => .client,
+            .auto, .server => self.decoration_mode,
+        };
+        if (next_mode != self.decoration_mode) {
+            self.decoration_mode = next_mode;
+            backend.pushEvent(.{ .decoration_mode = .{
+                .window = self.windowHandle(),
+                .mode = next_mode,
+            } });
+        }
+        return;
+    }
+    const next_mode = chrome.Decoration.resolveWithoutServer(pref);
+    if (next_mode != self.decoration_mode) {
+        self.decoration_mode = next_mode;
+        backend.pushEvent(.{ .decoration_mode = .{
+            .window = self.windowHandle(),
+            .mode = next_mode,
+        } });
+    }
+}
+
+/// Hands off an interactive move to the compositor using the latest button-press serial.
+pub fn startMove(self: *WaylandWindow) void {
+    const wl_lib = &backend.state.wl.?;
+    const tl = self.xdg_toplevel orelse return;
+    const wl_seat = backend.state.seat orelse return;
+    const serial = backend.state.seat_state.last_button_press_serial;
+    if (serial == 0) return;
+    _ = wl_lib.wl_proxy_marshal_flags(
+        tl,
+        proto.xdg_toplevel.move,
+        null,
+        wl_lib.wl_proxy_get_version(tl),
+        0,
+        wl_seat,
+        serial,
+    );
+    if (backend.state.display) |dpy| _ = wl_lib.wl_display_flush(dpy);
+}
+
+/// Maps a neutral resize edge to the `xdg_toplevel.resize_edge` bitmask.
+pub fn resizeEdgeWire(edge: chrome.ResizeEdge) u32 {
+    return switch (edge) {
+        .top => proto.xdg_toplevel.resize_edge_top,
+        .bottom => proto.xdg_toplevel.resize_edge_bottom,
+        .left => proto.xdg_toplevel.resize_edge_left,
+        .right => proto.xdg_toplevel.resize_edge_right,
+        .top_left => proto.xdg_toplevel.resize_edge_top_left,
+        .top_right => proto.xdg_toplevel.resize_edge_top_right,
+        .bottom_left => proto.xdg_toplevel.resize_edge_bottom_left,
+        .bottom_right => proto.xdg_toplevel.resize_edge_bottom_right,
+    };
+}
+
+/// Hands off an interactive edge or corner resize to the compositor.
+pub fn startResize(self: *WaylandWindow, edge: chrome.ResizeEdge) void {
+    const wl_lib = &backend.state.wl.?;
+    const tl = self.xdg_toplevel orelse return;
+    const wl_seat = backend.state.seat orelse return;
+    const serial = backend.state.seat_state.last_button_press_serial;
+    if (serial == 0) return;
+    _ = wl_lib.wl_proxy_marshal_flags(
+        tl,
+        proto.xdg_toplevel.resize,
+        null,
+        wl_lib.wl_proxy_get_version(tl),
+        0,
+        wl_seat,
+        serial,
+        resizeEdgeWire(edge),
+    );
+    if (backend.state.display) |dpy| _ = wl_lib.wl_display_flush(dpy);
+}
+
+/// Requests the compositor to minimize the window.
+pub fn minimize(self: *WaylandWindow) void {
+    const wl_lib = &backend.state.wl.?;
+    const tl = self.xdg_toplevel orelse return;
+    _ = wl_lib.wl_proxy_marshal_flags(
+        tl,
+        proto.xdg_toplevel.set_minimized,
+        null,
+        wl_lib.wl_proxy_get_version(tl),
+        0,
+    );
+    if (backend.state.display) |dpy| _ = wl_lib.wl_display_flush(dpy);
+}
+
+/// Requests the compositor to maximize or restore the window.
+pub fn setMaximized(self: *WaylandWindow, maximized: bool) void {
+    const wl_lib = &backend.state.wl.?;
+    const tl = self.xdg_toplevel orelse return;
+    const op = if (maximized) proto.xdg_toplevel.set_maximized else proto.xdg_toplevel.unset_maximized;
+    _ = wl_lib.wl_proxy_marshal_flags(tl, op, null, wl_lib.wl_proxy_get_version(tl), 0);
+    if (backend.state.display) |dpy| _ = wl_lib.wl_display_flush(dpy);
+}
+
+/// Requests the compositor to enter or exit fullscreen mode.
+pub fn setFullscreen(self: *WaylandWindow, fullscreen: bool) void {
+    const wl_lib = &backend.state.wl.?;
+    const tl = self.xdg_toplevel orelse return;
+    if (fullscreen) {
+        _ = wl_lib.wl_proxy_marshal_flags(
+            tl,
+            proto.xdg_toplevel.set_fullscreen,
+            null,
+            wl_lib.wl_proxy_get_version(tl),
+            0,
+            @as(?*wl.Proxy, null),
+        );
+    } else {
+        _ = wl_lib.wl_proxy_marshal_flags(
+            tl,
+            proto.xdg_toplevel.unset_fullscreen,
+            null,
+            wl_lib.wl_proxy_get_version(tl),
+            0,
+        );
+    }
+    if (backend.state.display) |dpy| _ = wl_lib.wl_display_flush(dpy);
+}
+
+/// Opens the compositor's native window menu at logical coordinates `(x, y)`.
+pub fn showWindowMenu(self: *WaylandWindow, x_pos: f64, y_pos: f64) void {
+    if (!self.wm_capabilities.window_menu) return;
+    const wl_lib = &backend.state.wl.?;
+    const tl = self.xdg_toplevel orelse return;
+    const wl_seat = backend.state.seat orelse return;
+    const serial = backend.state.seat_state.last_button_press_serial;
+    if (serial == 0) return;
+    const lx: i32 = @intFromFloat(@round(std.math.clamp(x_pos, 0.0, @as(f64, @floatFromInt(self.logical_width)))));
+    const ly: i32 = @intFromFloat(@round(std.math.clamp(y_pos, 0.0, @as(f64, @floatFromInt(self.logical_height)))));
+    _ = wl_lib.wl_proxy_marshal_flags(
+        tl,
+        proto.xdg_toplevel.show_window_menu,
+        null,
+        wl_lib.wl_proxy_get_version(tl),
+        0,
+        wl_seat,
+        serial,
+        lx,
+        ly,
+    );
     if (backend.state.display) |dpy| _ = wl_lib.wl_display_flush(dpy);
 }
 
@@ -420,13 +591,71 @@ fn onXdgSurfaceConfigure(data: ?*anyopaque, xdg_surf: ?*wl.Proxy, serial: u32) c
         }
     }
 
-    if (self.pending_activated != self.focused) {
-        self.focused = self.pending_activated;
+    if (self.pending_state.activated != self.focused) {
+        self.focused = self.pending_state.activated;
         backend.pushEvent(.{ .focus = .{
             .window = self.windowHandle(),
             .focused = self.focused,
         } });
     }
+
+    if (!self.pending_state.eql(self.window_state)) {
+        self.window_state = self.pending_state;
+        backend.pushEvent(.{ .window_state = .{
+            .window = self.windowHandle(),
+            .state = self.window_state,
+            .capabilities = self.wm_capabilities,
+        } });
+    }
+
+    if (self.pending_decoration_mode) |next_mode| {
+        self.pending_decoration_mode = null;
+        if (next_mode != self.decoration_mode) {
+            self.decoration_mode = next_mode;
+            backend.pushEvent(.{ .decoration_mode = .{
+                .window = self.windowHandle(),
+                .mode = next_mode,
+            } });
+        }
+    }
+}
+
+/// Parses an `xdg_toplevel.configure` state array into a `chrome.State`.
+pub fn parseToplevelStates(items: []const u32) chrome.State {
+    var st: chrome.State = .empty;
+    for (items) |item| {
+        switch (item) {
+            proto.xdg_toplevel.state_activated => st.activated = true,
+            proto.xdg_toplevel.state_maximized => st.maximized = true,
+            proto.xdg_toplevel.state_fullscreen => st.fullscreen = true,
+            proto.xdg_toplevel.state_tiled_left => st.tiled_left = true,
+            proto.xdg_toplevel.state_tiled_right => st.tiled_right = true,
+            proto.xdg_toplevel.state_tiled_top => st.tiled_top = true,
+            proto.xdg_toplevel.state_tiled_bottom => st.tiled_bottom = true,
+            else => {},
+        }
+    }
+    return st;
+}
+
+/// Parses an `xdg_toplevel.wm_capabilities` array into `chrome.Capabilities`.
+pub fn parseWmCapabilities(items: []const u32) chrome.Capabilities {
+    var caps: chrome.Capabilities = .{
+        .minimize = false,
+        .maximize = false,
+        .fullscreen = false,
+        .window_menu = false,
+    };
+    for (items) |item| {
+        switch (item) {
+            proto.xdg_toplevel.wm_capability_minimize => caps.minimize = true,
+            proto.xdg_toplevel.wm_capability_maximize => caps.maximize = true,
+            proto.xdg_toplevel.wm_capability_fullscreen => caps.fullscreen = true,
+            proto.xdg_toplevel.wm_capability_window_menu => caps.window_menu = true,
+            else => {},
+        }
+    }
+    return caps;
 }
 
 fn onXdgToplevelConfigure(
@@ -441,20 +670,15 @@ fn onXdgToplevelConfigure(
         self.pending_width = @intCast(width);
         self.pending_height = @intCast(height);
     }
-    var activated = false;
     if (states) |arr| {
         if (arr.data) |raw| {
             const count = @divTrunc(arr.size, @sizeOf(u32));
             const items: [*]const u32 = @ptrCast(@alignCast(raw));
-            for (items[0..count]) |st| {
-                if (st == proto.xdg_toplevel.state_activated) {
-                    activated = true;
-                    break;
-                }
-            }
+            self.pending_state = parseToplevelStates(items[0..count]);
+            return;
         }
     }
-    self.pending_activated = activated;
+    self.pending_state = .empty;
 }
 
 fn onXdgToplevelClose(data: ?*anyopaque, _: ?*wl.Proxy) callconv(.c) void {
@@ -465,9 +689,34 @@ fn onXdgToplevelClose(data: ?*anyopaque, _: ?*wl.Proxy) callconv(.c) void {
 
 fn onXdgToplevelConfigureBounds(_: ?*anyopaque, _: ?*wl.Proxy, _: i32, _: i32) callconv(.c) void {}
 
-fn onXdgToplevelWmCapabilities(_: ?*anyopaque, _: ?*wl.Proxy, _: ?*w.wl_array) callconv(.c) void {}
+fn onXdgToplevelWmCapabilities(data: ?*anyopaque, _: ?*wl.Proxy, capabilities: ?*w.wl_array) callconv(.c) void {
+    const self: *WaylandWindow = @ptrCast(@alignCast(data.?));
+    const next_caps = if (capabilities) |arr| blk: {
+        if (arr.data) |raw| {
+            const count = @divTrunc(arr.size, @sizeOf(u32));
+            const items: [*]const u32 = @ptrCast(@alignCast(raw));
+            break :blk parseWmCapabilities(items[0..count]);
+        }
+        break :blk parseWmCapabilities(&.{});
+    } else parseWmCapabilities(&.{});
 
-fn onXdgDecorationConfigure(_: ?*anyopaque, _: ?*wl.Proxy, _: u32) callconv(.c) void {}
+    if (!next_caps.eql(self.wm_capabilities)) {
+        self.wm_capabilities = next_caps;
+        if (self.configured) {
+            backend.pushEvent(.{ .window_state = .{
+                .window = self.windowHandle(),
+                .state = self.window_state,
+                .capabilities = self.wm_capabilities,
+            } });
+        }
+    }
+}
+
+fn onXdgDecorationConfigure(data: ?*anyopaque, _: ?*wl.Proxy, mode: u32) callconv(.c) void {
+    const self: *WaylandWindow = @ptrCast(@alignCast(data.?));
+    // Double-buffered: latch here and apply on the paired xdg_surface.configure.
+    self.pending_decoration_mode = resolveDecorationConfigure(self.decoration_pref, mode);
+}
 
 const xdg_surface_listener: proto.xdg_surface.Listener = .{
     .configure = onXdgSurfaceConfigure,

@@ -63,7 +63,7 @@ pub fn createWindow(_: *Platform, options: Window.Options) CreateWindowError!Win
         .width = options.width,
         .height = options.height,
         .title = options.title,
-        .decorated = options.decorated,
+        .decorations = options.decorations,
     });
 }
 

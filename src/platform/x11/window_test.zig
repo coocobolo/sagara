@@ -155,3 +155,25 @@ test "X11 window: wheel buttons produce scroll events" {
         try testing.expect(found);
     }
 }
+
+test "X11: EWMH state, allowed actions, and move-resize direction mapping" {
+    const st = X11Window.parseNetWmStateAtoms(&.{ 10, 11 }, true, 10, 11, 12);
+    try testing.expect(st.activated);
+    try testing.expect(st.maximized);
+    try testing.expect(!st.fullscreen);
+
+    const partial = X11Window.parseNetWmStateAtoms(&.{ 10, 12 }, false, 10, 11, 12);
+    try testing.expect(!partial.activated);
+    try testing.expect(!partial.maximized);
+    try testing.expect(partial.fullscreen);
+
+    const caps = X11Window.parseNetWmAllowedActions(&.{ 20, 23 }, true, 20, 21, 22, 23);
+    try testing.expect(caps.minimize);
+    try testing.expect(!caps.maximize);
+    try testing.expect(caps.fullscreen);
+    try testing.expect(caps.window_menu);
+
+    try testing.expectEqual(@as(c_long, 0), X11Window.moveResizeDirection(.top_left));
+    try testing.expectEqual(@as(c_long, 4), X11Window.moveResizeDirection(.bottom_right));
+    try testing.expectEqual(@as(c_long, 7), X11Window.moveResizeDirection(.left));
+}
