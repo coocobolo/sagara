@@ -4724,7 +4724,7 @@ test "osc 8: a maximum-length URI survives the frame snapshot" {
     var frame = try Frame.init(alloc);
     defer frame.deinit(alloc);
 
-    // The canonical `8;;` prefix occupies three bytes of osc_buf.
+    // The canonical `8;;` prefix occupies three bytes of the OSC buffer.
     const uri = "u" ** UrlTable.max_len;
     t.feed("\x1b]8;;" ++ uri ++ "\x1b\\A");
     try testing.expect(t.snapshot(&frame));

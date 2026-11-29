@@ -511,8 +511,8 @@ fn makeEntries() [State.count][256]Entry {
         // Every transition into .osc_string via 0x9D, whether from .osc_string
         // itself (abandon + restart) or from any other state (fresh start)
         // needs the same two effects: finalize whatever was in flight, then
-        // reset osc_len. For non-osc_string source states, oscEnd() reading
-        // osc_len==0 must be a safe/cheap no-op (verify this in oscEnd()'s
+        // reset osc.len. For non-osc_string source states, oscEnd() reading
+        // osc.len==0 must be a safe/cheap no-op (verify this in oscEnd()'s
         // ';' == null branch: std.fmt.parseInt on an empty slice should
         // return an error, caught and discarded.
         check.set(&t, state, 0x9D, .none, .osc_string);

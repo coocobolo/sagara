@@ -16,8 +16,8 @@ pub fn expectTerminal(t: anytype) !void {
     try expectScreen(&t.primary);
     try expectScreen(&t.alternate);
     try testing.expect(t.response.len <= term.Response.capacity);
-    try testing.expect(t.osc_len <= t.osc_buf.len);
-    try testing.expect(t.dcs_len <= t.dcs_buf.len);
+    try testing.expect(t.osc.len <= t.osc.buf.len);
+    try testing.expect(t.dcs.len <= t.dcs.buf.len);
     try testing.expect(t.getTitle().len <= term.max_title_len);
     try testing.expect(t.getIconName().len <= term.max_title_len);
     try testing.expect(t.answerback_len <= term.max_answerback_len);

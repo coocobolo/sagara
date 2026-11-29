@@ -51,6 +51,41 @@ pub const max_term_name_len = 64;
 const osc8_prefix_len = 3;
 const osc_buf_len = UrlTable.max_len + osc8_prefix_len;
 
+/// Bounded accumulator shared by the OSC and DCS collectors. The owner
+/// decides what to dispatch and when to reset; a string longer than the
+/// buffer sets `overflow` and is dropped whole, never truncated.
+fn StringCollector(comptime capacity: usize) type {
+    return struct {
+        buf: [capacity]u8 = undefined,
+        len: usize = 0,
+        overflow: bool = false,
+
+        fn reset(self: *@This()) void {
+            self.len = 0;
+            self.overflow = false;
+        }
+
+        fn put(self: *@This(), byte: u8) void {
+            if (self.overflow) return;
+            if (self.len == self.buf.len) {
+                self.overflow = true;
+                return;
+            }
+            self.buf[self.len] = byte;
+            self.len += 1;
+        }
+
+        fn putSlice(self: *@This(), bytes: []const u8) void {
+            if (self.overflow) return;
+            const remaining = self.buf.len - self.len;
+            const n = @min(bytes.len, remaining);
+            @memcpy(self.buf[self.len..][0..n], bytes[0..n]);
+            self.len += n;
+            if (n < bytes.len) self.overflow = true;
+        }
+    };
+}
+
 const log = std.log.scoped(.term);
 
 pub const ScreenBuffer = enum { primary, alternate };
@@ -719,20 +754,16 @@ pub fn Terminal(comptime option: Option) type {
         conformance_level: ConformanceLevel = .level3,
         control_format: ControlFormat = .s7c1t,
 
-        /// Where the bytes of the OSC in progress go: `osc_buf`, or, once
+        /// Where the bytes of the OSC in progress go: `osc.buf`, or, once
         /// it starts with `52;`, the clipboard decoder.
         osc_mode: enum { collect, clipboard } = .collect,
         /// OSC 52 decoding and the pending clipboard request.
         clipboard: Clipboard,
         /// The OSC string being collected. One longer than the buffer is dropped.
-        osc_buf: [osc_buf_len]u8 = undefined,
-        osc_len: usize = 0,
-        osc_overflow: bool = false,
+        osc: StringCollector(osc_buf_len) = .{},
 
         /// The DCS string being collected. One longer than the buffer is dropped.
-        dcs_buf: [1024]u8 = undefined,
-        dcs_len: usize = 0,
-        dcs_overflow: bool = false,
+        dcs: StringCollector(1024) = .{},
         dcs_kind: enum { unknown, decrqss, xtgettcap, sixel } = .unknown,
 
         /// UTF-8 decoding, grapheme clustering and widths for text.
@@ -1013,8 +1044,7 @@ pub fn Terminal(comptime option: Option) type {
         /// Parser callback: begins collecting an OSC string.
         pub fn oscStart(self: *Self) void {
             self.osc_mode = .collect;
-            self.osc_len = 0;
-            self.osc_overflow = false;
+            self.osc.reset();
         }
 
         /// Parser callback: appends one payload byte to the active OSC string.
@@ -1023,50 +1053,30 @@ pub fn Terminal(comptime option: Option) type {
                 .clipboard => return self.clipboard.put(&.{byte}),
                 .collect => {},
             }
-            if (self.osc_overflow) return;
+            self.osc.put(byte);
 
-            if (self.osc_len == self.osc_buf.len) {
-                self.osc_overflow = true;
-                return;
-            }
-
-            self.osc_buf[self.osc_len] = byte;
-            self.osc_len += 1;
-
-            if (self.osc_len == osc52_prefix.len and std.mem.eql(u8, self.osc_buf[0..self.osc_len], osc52_prefix)) {
+            if (self.osc.len == osc52_prefix.len and std.mem.eql(u8, self.osc.buf[0..self.osc.len], osc52_prefix)) {
                 self.osc_mode = .clipboard;
                 self.clipboard.begin();
             }
         }
 
-        /// OSC 52 data goes to the clipboard decoder instead of `osc_buf`.
+        /// OSC 52 data goes to the clipboard decoder instead of `osc.buf`.
         const osc52_prefix = "52;";
 
         /// Parser callback: appends a byte slice to the active OSC string.
         pub fn oscPutSlice(self: *Self, bytes: []const u8) void {
             var rest = bytes;
             // The first bytes decide whether this is OSC 52.
-            while (self.osc_mode == .collect and self.osc_len < osc52_prefix.len and rest.len > 0) {
+            while (self.osc_mode == .collect and self.osc.len < osc52_prefix.len and rest.len > 0) {
                 self.oscPut(rest[0]);
                 rest = rest[1..];
             }
             if (rest.len == 0) return;
             switch (self.osc_mode) {
                 .clipboard => return self.clipboard.put(rest),
-                .collect => self.oscCollect(rest),
+                .collect => self.osc.putSlice(rest),
             }
-        }
-
-        fn oscCollect(self: *Self, bytes: []const u8) void {
-            if (self.osc_overflow) return;
-
-            const remaining = self.osc_buf.len - self.osc_len;
-            const n = @min(bytes.len, remaining);
-
-            @memcpy(self.osc_buf[self.osc_len..][0..n], bytes[0..n]);
-            self.osc_len += n;
-
-            if (n < bytes.len) self.osc_overflow = true;
         }
 
         /// Parser callback: finalizes and dispatches the collected OSC string.
@@ -1074,19 +1084,18 @@ pub fn Terminal(comptime option: Option) type {
             switch (self.osc_mode) {
                 .clipboard => {
                     self.osc_mode = .collect;
-                    self.osc_len = 0;
+                    self.osc.reset();
                     if (self.clipboard.end()) self.events.set(.clipboard);
                     return;
                 },
                 .collect => {},
             }
-            if (self.osc_overflow) {
-                self.osc_overflow = false;
-                self.osc_len = 0;
+            if (self.osc.overflow) {
+                self.osc.reset();
                 return;
             }
 
-            const data = self.osc_buf[0..self.osc_len];
+            const data = self.osc.buf[0..self.osc.len];
             const sep = std.mem.indexOfScalar(u8, data, ';') orelse {
                 // No ';' treat entire string as code with no payload
                 const code = std.fmt.parseInt(u16, data, 10) catch return;
@@ -1113,48 +1122,32 @@ pub fn Terminal(comptime option: Option) type {
                 self.dcs_kind = .unknown;
             }
 
-            self.dcs_len = 0;
-            self.dcs_overflow = false;
+            self.dcs.reset();
         }
 
         /// Parser callback: appends one data byte to the active DCS string.
         pub fn dcsPut(self: *Self, byte: u8) void {
-            if (self.dcs_overflow) return;
-            if (self.dcs_len == self.dcs_buf.len) {
-                self.dcs_overflow = true;
-                return;
-            }
-
-            self.dcs_buf[self.dcs_len] = byte;
-            self.dcs_len += 1;
+            self.dcs.put(byte);
         }
 
         /// Parser callback: appends a data slice to the active DCS string.
         pub fn dcsPutSlice(self: *Self, bytes: []const u8) void {
-            if (self.dcs_overflow) return;
-
-            const remaining = self.dcs_buf.len - self.dcs_len;
-            const n = @min(bytes.len, remaining);
-
-            @memcpy(self.dcs_buf[self.dcs_len..][0..n], bytes[0..n]);
-            self.dcs_len += n;
-            if (n < bytes.len) self.dcs_overflow = true;
+            self.dcs.putSlice(bytes);
         }
 
         /// Parser callback: finalizes and handles the collected DCS string.
         pub fn unhook(self: *Self) void {
-            if (!self.dcs_overflow) {
+            if (!self.dcs.overflow) {
                 switch (self.dcs_kind) {
-                    .decrqss => self.requestStatusString(self.dcs_buf[0..self.dcs_len]),
-                    .xtgettcap => self.requestTermcap(self.dcs_buf[0..self.dcs_len]),
+                    .decrqss => self.requestStatusString(self.dcs.buf[0..self.dcs.len]),
+                    .xtgettcap => self.requestTermcap(self.dcs.buf[0..self.dcs.len]),
                     .sixel => {}, // FIXME dispatcher.Dcs.sixel(option, self, data),
                     .unknown => {},
                 }
             }
 
             self.dcs_kind = .unknown;
-            self.dcs_len = 0;
-            self.dcs_overflow = false;
+            self.dcs.reset();
         }
 
         /// The pending OSC 52 request and, for a write, its data, valid
