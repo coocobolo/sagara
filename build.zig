@@ -535,6 +535,7 @@ pub fn build(b: *std.Build) !void {
         .{ "src/tool/root.zig", .{ "src/term", "src/driver" } },
         .{ "src/config/root.zig", .{ "src/term", "src/driver", "src/renderer", "src/termio", "src/freetype", "src/builtin" } },
         .{ "src/builtin/wellbeing/root.zig", .{ "src/renderer", "src/kit", "src/freetype", "src/term", "src/driver", "src/termio" } },
+        .{ "src/kit/root.zig", .{ "src/platform", "src/renderer", "src/term", "src/driver", "src/termio" } },
     };
     const imports_module = b.createModule(.{
         .root_source_file = b.path("tools/imports/imports.zig"),
