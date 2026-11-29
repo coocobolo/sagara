@@ -2044,6 +2044,10 @@ pub fn Screen(comptime option: Option) type {
             if (self.cursor.col < self.active_cols - 1) {
                 self.cursor.wrap_pending = false;
             }
+            // The saved cursor is clamped on DECRC, so its wrap flag must
+            // follow the column it will actually be restored to.
+            const saved_col = @min(self.saved_cursor.col, self.active_cols - 1);
+            self.saved_cursor.wrap_pending = (saved_col == self.active_cols - 1) and self.saved_cursor.wrap_pending;
 
             self.cached_row = max_u16;
             self.bump();
@@ -2097,6 +2101,7 @@ pub fn Screen(comptime option: Option) type {
             var new_cursor_row: usize = 0;
             var new_cursor_col: usize = 0;
             const new_cursor_wrap: bool = self.cursor.wrap_pending;
+            const new_saved_wrap: bool = self.saved_cursor.wrap_pending;
             var new_saved_row: usize = 0;
             var new_saved_col: usize = 0;
             var dst_row: usize = 0;
@@ -2274,7 +2279,9 @@ pub fn Screen(comptime option: Option) type {
                 self.cursor.wrap_pending = (new_cursor_col == new_cols - 1) and new_cursor_wrap;
                 self.cursor.col = @intCast(new_cursor_col);
             }
-            self.saved_cursor.col = @min(@as(u16, @intCast(new_saved_col)), @as(u16, @intCast(new_cols - 1)));
+            const saved_col: usize = @min(new_saved_col, new_cols - 1);
+            self.saved_cursor.col = @intCast(saved_col);
+            self.saved_cursor.wrap_pending = (saved_col == new_cols - 1) and new_saved_wrap;
 
             self.active_rows = @intCast(new_rows);
             self.active_cols = @intCast(new_cols);

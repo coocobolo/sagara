@@ -4150,6 +4150,57 @@ test "DECRC cancels a pending wrap when DECSC saved none" {
     try testing.expect(!s.cursor.wrap_pending);
 }
 
+test "DECSC/DECRC: widening clears a saved wrap that is no longer last-column" {
+    const alloc = testing.allocator;
+    var s = try altScreen(alloc);
+    defer s.deinit(alloc);
+
+    s.setActive(test_max_rows, 10);
+    s.cursor.col = 9;
+    s.cursor.wrap_pending = true;
+    s.saveCursor();
+
+    s.setActive(test_max_rows, 20);
+    s.restoreCursor();
+
+    try testing.expectEqual(9, s.cursor.col);
+    try testing.expect(!s.cursor.wrap_pending);
+}
+
+test "DECSC/DECRC: shrinking keeps a saved wrap when the clamped column is last" {
+    const alloc = testing.allocator;
+    var s = try altScreen(alloc);
+    defer s.deinit(alloc);
+
+    s.setActive(test_max_rows, 20);
+    s.cursor.col = 19;
+    s.cursor.wrap_pending = true;
+    s.saveCursor();
+
+    s.setActive(test_max_rows, 10);
+    s.restoreCursor();
+
+    try testing.expectEqual(9, s.cursor.col);
+    try testing.expect(s.cursor.wrap_pending);
+}
+
+test "DECSC/DECRC: reflow clears a saved wrap when the column moves off the edge" {
+    const alloc = testing.allocator;
+    var s = try primaryScreen(alloc);
+    defer s.deinit(alloc);
+
+    s.setActive(test_max_rows, 10);
+    s.cursor.col = 9;
+    s.cursor.wrap_pending = true;
+    s.saveCursor();
+
+    s.reflowBuffer(6, 20);
+    s.restoreCursor();
+
+    try testing.expect(s.cursor.col < 19);
+    try testing.expect(!s.cursor.wrap_pending);
+}
+
 test "saveCursor/restoreCursor: clamps row after resize" {
     const alloc = testing.allocator;
     var s = try altScreen(alloc);
