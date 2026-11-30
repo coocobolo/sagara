@@ -45,6 +45,58 @@ test "App: isValidContentScale rejects zero, negative, and non-finite scales" {
     try testing.expect(!App.isValidContentScale(std.math.inf(f32)));
 }
 
+test "App: losing pointer contact finalizes a drag and clears held buttons" {
+    const testing = std.testing;
+
+    var selection: sagara.Selection = .empty;
+    var pointer: App.Pointer = .{};
+    selection.phase = .dragging;
+    selection.range.start.set(1, 2, 0);
+    selection.range.end.set(3, 4, 0);
+    pointer.held.press(.left);
+    pointer.held.press(.middle);
+    App.finalizeLostDrag(&selection, &pointer);
+    try testing.expectEqual(sagara.Selection.Phase.selected, selection.phase);
+    try testing.expect(pointer.held.dragged() == null);
+
+    // A press with no drag extent leaves nothing selected.
+    selection = .empty;
+    selection.phase = .dragging;
+    pointer.held = .{};
+    pointer.held.press(.left);
+    App.finalizeLostDrag(&selection, &pointer);
+    try testing.expectEqual(sagara.Selection.Phase.none, selection.phase);
+    try testing.expect(pointer.held.dragged() == null);
+
+    // An existing selection survives contact loss unchanged.
+    selection = .empty;
+    selection.phase = .selected;
+    selection.range.start.set(1, 2, 0);
+    selection.range.end.set(1, 5, 0);
+    pointer.held = .{};
+    pointer.held.press(.right);
+    App.finalizeLostDrag(&selection, &pointer);
+    try testing.expectEqual(sagara.Selection.Phase.selected, selection.phase);
+    try testing.expect(pointer.held.dragged() == null);
+}
+
+test "App: selection release finalizes a drag even when Shift or reporting changed" {
+    const testing = std.testing;
+    const Event = App.SelectionEvent;
+
+    try testing.expectEqual(Event.press, App.selectionAction(.left, true, true, false, false, false));
+    try testing.expectEqual(Event.press, App.selectionAction(.left, true, true, true, true, false));
+    try testing.expectEqual(Event.ignore, App.selectionAction(.left, true, true, true, false, false));
+    try testing.expectEqual(Event.ignore, App.selectionAction(.left, true, false, false, false, false));
+    try testing.expectEqual(Event.ignore, App.selectionAction(.left, true, true, false, false, true));
+    try testing.expectEqual(Event.ignore, App.selectionAction(.right, true, true, false, false, false));
+    // The regression: Shift-assisted press under mouse reporting, Shift
+    // released before the mouse button.
+    try testing.expectEqual(Event.release, App.selectionAction(.left, false, true, true, false, false));
+    try testing.expectEqual(Event.release, App.selectionAction(.left, false, false, true, false, false));
+    try testing.expectEqual(Event.release, App.selectionAction(.right, false, true, false, false, false));
+}
+
 test "windowTitle: configured text wins, then the program's title, then the default" {
     try std.testing.expectEqualStrings("fixed", App.windowTitle("fixed", "vim"));
     try std.testing.expectEqualStrings("fixed", App.windowTitle("fixed", ""));

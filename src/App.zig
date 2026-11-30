@@ -2717,12 +2717,24 @@ fn handleSelectionPress(self: *App, row: u16, col: u16, mods: input.Modifiers) v
     self.applyEffects(.of(.redraw));
 }
 
-fn handleSelectionRelease(self: *App) void {
-    if (self.selection.phase == .dragging) {
-        // log.debug("release: dragged={} phase_before={t}", .{ self.selection.dragged(), self.selection.phase });
-        // log.debug("release: start={} end={} dragged={}", .{ self.selection.range.start, self.selection.range.end, self.selection.dragged() });
-        self.selection.phase = if (self.selection.dragged()) .selected else .none;
+fn finishDrag(selection: *sagara.Selection) void {
+    if (selection.phase == .dragging) {
+        // log.debug("release: dragged={} phase_before={t}", .{ selection.dragged(), selection.phase });
+        // log.debug("release: start={} end={} dragged={}", .{ selection.range.start, selection.range.end, selection.dragged() });
+        selection.phase = if (selection.dragged()) .selected else .none;
     }
+}
+
+fn handleSelectionRelease(self: *App) void {
+    finishDrag(&self.selection);
+}
+
+/// Finalizes a drag and forgets buttons whose release the window cannot observe.
+/// Focus loss and cursor leave share this path: no mouse-release event will
+/// arrive for a button held when contact was lost.
+pub fn finalizeLostDrag(selection: *sagara.Selection, pointer: *Pointer) void {
+    finishDrag(selection);
+    pointer.held = .{};
 }
 
 /// Opens an OSC 8 link with the configured command. The URI comes from pty
@@ -2752,6 +2764,26 @@ fn reportMouseButton(self: *App, col: u16, row: u16, button: PlatformMouseButton
     }) catch |err| {
         log.err("reportMouseButton: sendInput failed: {}", .{err});
     };
+}
+
+/// How a platform mouse event affects the terminal's selection.
+pub const SelectionEvent = enum { ignore, press, release };
+
+/// Classifies a mouse event for selection. A press starts a drag only on the
+/// primary screen, without mouse reporting (or with Shift held), and without
+/// an armed link. A release always finalizes a drag: reporting and Shift may
+/// have changed since the press.
+pub fn selectionAction(
+    button: PlatformMouseButton,
+    press: bool,
+    is_primary: bool,
+    mouse_reporting: bool,
+    shift_held: bool,
+    has_link: bool,
+) SelectionEvent {
+    if (!press) return .release;
+    if (button != .left or !is_primary or has_link) return .ignore;
+    return if (!mouse_reporting or shift_held) .press else .ignore;
 }
 
 fn onMouseButton(self: *App, event: PlatformMouseButtonEvent) void {
@@ -2943,12 +2975,10 @@ fn onMouseButton(self: *App, event: PlatformMouseButtonEvent) void {
         }
     }
 
-    if (is_primary and (!mouse_reporting or shift_held)) {
-        if (press and event.button == .left and !has_link) {
-            self.handleSelectionPress(row, col, event.mods);
-        } else if (!press) {
-            self.handleSelectionRelease();
-        }
+    switch (App.selectionAction(event.button, press, is_primary, mouse_reporting, shift_held, has_link)) {
+        .press => self.handleSelectionPress(row, col, event.mods),
+        .release => self.handleSelectionRelease(),
+        .ignore => {},
     }
 
     if (mouse_reporting and !shift_held) {
@@ -3106,6 +3136,7 @@ fn sendMouseMotion(self: *App, col: u16, row: u16) void {
 /// pointer is.
 fn onCursorEnter(self: *App, entered: bool) void {
     if (entered) return;
+    App.finalizeLostDrag(&self.selection, &self.pointer);
     self.showPointer();
     if (self.kit_overlay) |overlay| {
         if (overlay.pointerLeft()) self.applyEffects(.of(.redraw));
@@ -3211,7 +3242,10 @@ fn onCursorPos(self: *App, x: f64, y: f64) void {
 fn onFocus(self: *App, focused: bool) void {
     if (self.window_focused != focused) {
         self.window_focused = focused;
-        if (!focused) self.pointer.clearMods();
+        if (!focused) {
+            self.pointer.clearMods();
+            App.finalizeLostDrag(&self.selection, &self.pointer);
+        }
         self.syncWindowEffects();
         self.applyEffects(.initMany(&.{ .redraw, .renderer_dirty }));
     }
