@@ -36,8 +36,6 @@ const Built = struct {
     /// OSC code, or "" for DCS.
     code: []const u8,
     end: Terminator,
-    /// Payload exceeded the title buffer; a title-setting OSC is dropped whole.
-    oversized: bool = false,
 
     /// Whether this is an OSC that sets the title or icon name.
     fn setsTitle(self: Built) bool {
@@ -100,7 +98,7 @@ fn sequence(src: *Source, out: *std.ArrayList(u8), gpa: std.mem.Allocator) !Buil
         .sub => "\x1a",
         .none => "",
     });
-    return .{ .kind = kind, .code = code, .end = end, .oversized = payload.len > term.max_title_len };
+    return .{ .kind = kind, .code = code, .end = end };
 }
 
 fn run(src: *Source) !void {
@@ -133,10 +131,14 @@ fn run(src: *Source) !void {
         try invariants.expectTerminal(&t);
         // In UTF-8 a lone 0x9C is not ST, so only the 7-bit forms count.
         if (built.end == .bel or built.end == .st) try testing.expectEqual(.ground, t.parser.state);
-        if (built.setsTitle() and (built.dropped() or built.oversized)) {
+        if (built.setsTitle() and built.dropped()) {
             try testing.expectEqualStrings(old_title, t.getTitle());
             try testing.expectEqualStrings(old_icon, t.getIconName());
         }
+        // The parser may dispatch a shorter payload than the generator made,
+        // so only the table's bound is invariant, not the generated length.
+        try testing.expect(t.getTitle().len <= term.max_title_len);
+        try testing.expect(t.getIconName().len <= term.max_title_len);
         // An abandoned OSC 8 never dispatches, so the pen link is unchanged.
         if (built.setsHyperlink() and built.dropped()) {
             if (old_link) |link| {
@@ -167,6 +169,7 @@ const seeds = [_][]const u8{
 const regressions = [_][]const u8{
     // OSC 104;92: resetIndexed read theme_ansi past index 15.
     @embedFile("testdata/strings/crash-e8145383ab77366a.bin"),
+    @embedFile("testdata/strings/crash-ed164ebbbc5f58b5.bin"),
 };
 
 test "fuzz strings" {

@@ -81,7 +81,10 @@ jobs:
         id: fuzz
         run: |
           deadline=$(( $(date +%s) + MINUTES * 60 ))
-          runs=100000
+          # Cap one chunk so the deadline is checked often. A single --fuzz
+          # call is never killed (a killed run saves a false crash), so an
+          # uncapped chunk can overshoot the budget by many minutes.
+          runs=10000
           while [ "$(date +%s)" -lt "$deadline" ]; do
             start=$(date +%s)
             zig build fuzz-${{ matrix.target }} -Dllvm -Doptimize="$OPTIMIZE" --fuzz=$runs
@@ -92,8 +95,8 @@ jobs:
             took=$(( $(date +%s) - start ))
             [ "$took" -gt 0 ] || took=1
             runs=$(( runs * 180 / took ))
-            [ "$runs" -ge 100000 ] || runs=100000
-            [ "$runs" -le 100000000 ] || runs=100000000
+            [ "$runs" -ge 1000 ] || runs=1000
+            [ "$runs" -le 10000 ] || runs=10000
           done
 
       - name: Upload crash

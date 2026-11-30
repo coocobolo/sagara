@@ -102,19 +102,22 @@ fn run(src: *Source) !void {
     try invariants.expectTerminal(&t);
     try expectLinks(&t);
 
-    // A bounded, deterministic churn reaches URL saturation on every fuzz
-    // input, so the miss gate and the combined sweep are checked on live
-    // styles, not just by unit tests.
-    const churn = src.range("url churn", usize, UrlTable.capacity / 2, UrlTable.capacity + 128);
-    var churn_buf: [48]u8 = undefined;
-    for (0..churn) |i| {
-        const churn_uri = try std.fmt.bufPrint(&churn_buf, "https://churn.example/{d}", .{i});
-        t.feed("\x1b]8;;");
-        t.feed(churn_uri);
-        t.feed("\x07");
-        if (i % 64 == 0) {
-            try invariants.expectTerminal(&t);
-            try expectLinks(&t);
+    // A bounded deterministic churn reaches URL saturation, so the miss gate
+    // and the combined sweep are checked on live styles. It is rare because
+    // each input then inserts ~1k URIs: on every input it made CI's adaptive
+    // chunk sizing overshoot the 2-minute fuzz budget by tens of minutes.
+    if (src.chance("url churn", 31, 1)) {
+        const churn = src.range("url churn length", usize, UrlTable.capacity / 2, UrlTable.capacity + 128);
+        var churn_buf: [48]u8 = undefined;
+        for (0..churn) |i| {
+            const churn_uri = try std.fmt.bufPrint(&churn_buf, "https://churn.example/{d}", .{i});
+            t.feed("\x1b]8;;");
+            t.feed(churn_uri);
+            t.feed("\x07");
+            if (i % 64 == 0) {
+                try invariants.expectTerminal(&t);
+                try expectLinks(&t);
+            }
         }
     }
     try invariants.expectTerminal(&t);
