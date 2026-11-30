@@ -1,10 +1,5 @@
 const std = @import("std");
 
-const root = @import("root.zig");
-
-const ScreenType = @import("App.zig").ScreenType;
-const Classifier = root.unicode.Classifier;
-
 /// A single selection endpoint with a fields row and column.
 ///
 /// row is a viewport independent scroll anchor, not a display row.
@@ -39,11 +34,6 @@ pub const Position = struct {
         self.row = row;
         self.col = col;
         self.captured_scroll_gen = scroll_gen;
-    }
-
-    /// Resolves this position's anchor row in scrollback history space, returning null if evicted.
-    pub inline fn resolve(self: Position, total_lines_scrolled: i64, scrollback_used: i64) ?i64 {
-        return resolveAnchor(self, total_lines_scrolled, scrollback_used);
     }
 };
 
@@ -207,32 +197,4 @@ pub inline fn hasSelection(self: *const Selection) bool {
 
 pub inline fn dragged(self: *Selection) bool {
     return self.hasSelection() and self.range.isExtended();
-}
-
-/// Sets the initial (zero-width or kind-snapped) range for a fresh press,
-/// given the already-resolved anchor/col and this selection's kind.
-pub fn beginPress(
-    self: *Selection,
-    screen: *const ScreenType,
-    classifier: *const Classifier,
-    anchor: i32,
-    col: u16,
-    scroll_gen: i64,
-) void {
-    switch (self.kind) {
-        .character, .block => {
-            self.range.start.set(anchor, col, scroll_gen);
-            self.range.end.set(anchor, col, scroll_gen);
-        },
-        .word => {
-            const left, const right = screen.wordsBoundsAt(classifier, anchor, col, classifier.option.join);
-            self.range.start.set(anchor, left, scroll_gen);
-            self.range.end.set(anchor, right, scroll_gen);
-        },
-        .line => {
-            const last_col = screen.active_cols - 1;
-            self.range.start.set(anchor, 0, scroll_gen);
-            self.range.end.set(anchor, last_col, scroll_gen);
-        },
-    }
 }

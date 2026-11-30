@@ -11,6 +11,7 @@ test {
     _ = @import("grapheme.zig");
     _ = @import("hyperlink.zig");
     _ = @import("parser.zig");
+    _ = @import("selection.zig");
     _ = @import("strings.zig");
     _ = @import("terminal.zig");
     _ = @import("utf8.zig");
