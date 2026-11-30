@@ -794,6 +794,14 @@ fn chromeTopInsetPx(self: *const App) u16 {
     return @intFromFloat(@round(logical_h * scale));
 }
 
+fn scrollbarTrackTop(self: *const App) f32 {
+    return @floatFromInt(self.chromeTopInsetPx());
+}
+
+fn scrollbarTrackHeight(self: *const App) f32 {
+    return @max(0, self.frame_buffer_size.toF32().height - self.scrollbarTrackTop());
+}
+
 fn syncTitleBarOverlay(self: *App) void {
     const overlay = self.kit_overlay orelse return;
     overlay.titlebar.mode = self.decoration_mode;
@@ -995,6 +1003,7 @@ fn renderFrame(self: *App) !bool {
     if (latency_trace.enabled) self.latency.?.frameBuilt(latency_trace.now(self.io));
 
     const dimension = self.window.framebufferSize(f32);
+    self.renderer.scrollbar.track_top = self.scrollbarTrackTop();
     self.renderer.draw(
         frame,
         atlas,
@@ -2958,24 +2967,26 @@ fn handleScrollbarClick(self: *App) bool {
     const frame = self.driver.getFrame();
     if (frame.is_alternate or frame.scrollback_used == 0) return false;
     const frame_width: f32 = self.frame_buffer_size.toF32().width;
-    const frame_height: f32 = self.frame_buffer_size.toF32().height;
+    const track_top = self.scrollbarTrackTop();
+    const track_h = self.scrollbarTrackHeight();
     const mouse_x = self.pointer.x;
-    const mouse_y = self.pointer.y;
+    const local_y = self.pointer.y - track_top;
     if (!self.renderer.scrollbar.containsClickX(frame_width, mouse_x)) return false;
+    if (local_y < 0) return false;
 
     // A click on the thumb drags from that point. A click in the track
-    // jumps the thumb's centre to it.
+    // jumps the thumb's centre to it. Both are track-local, below chrome.
     const thumb = self.scrollbarThumb();
-    if (mouse_y >= thumb.top and mouse_y <= thumb.top + thumb.height) {
-        self.pointer.scrollbar_drag_offset_y = mouse_y - thumb.top;
+    if (local_y >= thumb.top and local_y <= thumb.top + thumb.height) {
+        self.pointer.scrollbar_drag_offset_y = local_y - thumb.top;
     } else {
-        const new_top = std.math.clamp(mouse_y - thumb.height / 2.0, 0.0, thumb.travel(frame_height));
-        const target = self.viewportOffsetAt(thumb.topFracAt(frame_height, new_top));
+        const new_top = std.math.clamp(local_y - thumb.height / 2.0, 0.0, thumb.travel(track_h));
+        const target = self.viewportOffsetAt(thumb.topFracAt(track_h, new_top));
         self.sendViewportInput(.{ .set_viewport_offset = target });
 
         // Drag from where the cursor sits on the moved thumb: its centre,
         // unless the thumb was clamped at either end of the track.
-        self.pointer.scrollbar_drag_offset_y = mouse_y - new_top;
+        self.pointer.scrollbar_drag_offset_y = local_y - new_top;
     }
 
     self.pointer.scrollbar_dragging = true;
@@ -2987,12 +2998,12 @@ fn handleScrollbarDrag(self: *App) bool {
     if (!self.pointer.scrollbar_dragging) return false;
 
     const frame = self.driver.getFrame();
-    const frame_height: f32 = self.frame_buffer_size.toF32().height;
+    const track_h = self.scrollbarTrackHeight();
     const thumb = self.scrollbarThumb();
-    if (thumb.travel(frame_height) <= 0) return true; // consumed, nothing to move
+    if (thumb.travel(track_h) <= 0) return true; // consumed, nothing to move
 
-    const top = self.pointer.y - self.pointer.scrollbar_drag_offset_y;
-    const target = self.viewportOffsetAt(thumb.topFracAt(frame_height, top));
+    const top = self.pointer.y - self.scrollbarTrackTop() - self.pointer.scrollbar_drag_offset_y;
+    const target = self.viewportOffsetAt(thumb.topFracAt(track_h, top));
     if (target == frame.viewport_offset) return true; // nothing moved, so no redraw
 
     self.sendViewportInput(.{ .set_viewport_offset = target });
@@ -3004,9 +3015,9 @@ fn handleScrollbarDrag(self: *App) bool {
 /// draws it, minimum height included.
 fn scrollbarThumb(self: *const App) Scrollbar.Thumb {
     const frame = self.driver.getFrame();
-    const frame_height: f32 = self.frame_buffer_size.toF32().height;
+    const track_h = self.scrollbarTrackHeight();
     const fracs: Scrollbar.Fractions = .of(frame.active_rows, frame.scrollback_used, frame.viewport_offset);
-    return .of(frame_height, fracs.top, fracs.height, self.renderer.scrollbar.option.min_thumb_height);
+    return .of(track_h, fracs.top, fracs.height, self.renderer.scrollbar.option.min_thumb_height);
 }
 
 /// The primary screen's viewport offset for a thumb at `top_frac`.

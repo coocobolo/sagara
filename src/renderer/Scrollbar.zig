@@ -118,6 +118,9 @@ shader: Shader,
 vao: gl.GLuint,
 option: Option,
 
+/// Top of the track in framebuffer pixels. Client chrome reserves that strip.
+track_top: f32 = 0,
+
 last_frame: Dimension(f32),
 last_thumb_top_frac: f32,
 last_thumb_height_frac: f32,
@@ -129,6 +132,12 @@ last_alpha: f32,
 // States
 hover: bool = false,
 at_live_view: bool = false,
+
+/// The track rectangle: below reserved chrome, down to the frame bottom.
+pub fn trackBounds(frame_dimension: Dimension(f32), top: f32) struct { y: f32, height: f32 } {
+    const y = std.math.clamp(top, 0, frame_dimension.height);
+    return .{ .y = y, .height = frame_dimension.height - y };
+}
 
 pub fn init(option: Option) !Scrollbar {
     const shader = try Shader.init(
@@ -231,19 +240,20 @@ pub fn draw(self: *const Scrollbar) void {
     const frame_dimension = self.last_frame;
     const thumb_top_frac = self.last_thumb_top_frac;
     const thumb_height_frac = self.last_thumb_height_frac;
+    const track = trackBounds(frame_dimension, self.track_top);
 
     // The width animates, so bar_x cannot be cached in upload.
     const bar_x = frame_dimension.width - self.last_width - opt.gap;
 
-    const thumb: Thumb = .of(frame_dimension.height, thumb_top_frac, thumb_height_frac, opt.min_thumb_height);
+    const thumb: Thumb = .of(track.height, thumb_top_frac, thumb_height_frac, opt.min_thumb_height);
 
     self.shader.use();
     if (opt.track_color[3] > 0.0) {
         self.drawRect(
             bar_x,
-            0,
+            track.y,
             self.last_width,
-            frame_dimension.height,
+            track.height,
             frame_dimension,
             opt.track_color,
         );
@@ -252,7 +262,7 @@ pub fn draw(self: *const Scrollbar) void {
     const thumb_color = if (self.hover) opt.thumb_hover_color else opt.thumb_color;
     self.drawRect(
         bar_x,
-        thumb.top,
+        track.y + thumb.top,
         self.last_width,
         thumb.height,
         frame_dimension,

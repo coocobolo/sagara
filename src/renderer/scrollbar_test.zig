@@ -7,6 +7,17 @@ const Scrollbar = @import("Scrollbar.zig");
 const Fractions = Scrollbar.Fractions;
 const Thumb = Scrollbar.Thumb;
 
+test "Scrollbar: trackBounds sits below reserved chrome and clamps oversized insets" {
+    const frame: @import("../dimension.zig").Dimension(f32) = .{ .width = 800, .height = 500 };
+    const normal = Scrollbar.trackBounds(frame, 40);
+    try testing.expectEqual(40, normal.y);
+    try testing.expectEqual(460, normal.height);
+
+    const clamped = Scrollbar.trackBounds(frame, 600);
+    try testing.expectEqual(500, clamped.y);
+    try testing.expectEqual(0, clamped.height);
+}
+
 test "Thumb: height is the visible fraction of the track" {
     const thumb: Thumb = .of(1000, 1.0, 0.25, 20);
     try testing.expectEqual(250, thumb.height);
