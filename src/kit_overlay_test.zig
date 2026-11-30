@@ -16,6 +16,7 @@ const lock_screen = @import("kit/lock_screen.zig");
 const toast = @import("kit/toast.zig");
 const wellbeing_widget = @import("kit/wellbeing_widget.zig");
 const Theme = @import("kit/Theme.zig");
+const titlebar = @import("kit/titlebar.zig");
 const motion = @import("kit/motion.zig");
 const Id = @import("kit/Tree.zig").Id;
 const Rect = @import("kit/Tree.zig").Rect;
@@ -60,6 +61,22 @@ const Fixture = struct {
         return self.kit.buildFrame(&self.atlas, 800, 600, dark, null);
     }
 };
+
+test "KitOverlay: non-scrim surfaces sit below an active titlebar" {
+    var fixture: Fixture = try .init(1);
+    defer fixture.deinit();
+    const kit = fixture.kit;
+
+    kit.titlebar.mode = .client;
+    kit.titlebar.state = .{ .activated = true };
+    kit.wellbeing_widget.option.anchor = .top_left;
+    try testing.expect(kit.toggleWellbeingWidget());
+    try testing.expect(fixture.frame());
+
+    const card = centerOf(kit, wellbeing_widget.card_id).?;
+    const chrome_h = titlebar.effectiveHeight(kit.titlebar.mode, kit.titlebar.state, kit.titlebar.insets);
+    try testing.expect(card[1] >= chrome_h);
+}
 
 test "KitOverlay: idle, it asks for no frame and no wakeup" {
     var fixture: Fixture = try .init(1);

@@ -138,6 +138,7 @@ pub fn create(gpa: Allocator, files: KitFont.Files, scale: f32) CreateError!*Kit
     self.table = .empty;
     self.link_hint_text = undefined;
     self.link_menu = .{};
+    self.titlebar = .{};
     self.elapsed_ms = 0;
     self.motion = .settled;
     self.color_scheme = .auto;
@@ -718,7 +719,8 @@ fn build(self: *KitOverlay, atlas: *Atlas, width: f32, height: f32, theme: *cons
         try self.painter.paint(&self.tree, &self.font, atlas);
         return;
     }
-    if (kit_titlebar.effectiveHeight(self.titlebar.mode, self.titlebar.state, self.titlebar.insets) > 0) {
+    const chrome_h = kit_titlebar.effectiveHeight(self.titlebar.mode, self.titlebar.state, self.titlebar.insets);
+    if (chrome_h > 0) {
         _ = try kit_titlebar.view(&self.tree, theme, .{
             .title = self.titlebar.titleSlice(),
             .width = width,
@@ -741,6 +743,11 @@ fn build(self: *KitOverlay, atlas: *Atlas, width: f32, height: f32, theme: *cons
     kit_widget.placeTooltip(&self.tree, widget_root, widget_tip, width, height);
     kit_alert.place(&self.alert, &self.tree, banner);
     self.motion = try toast.place(&self.toasts, &self.tree, stack, &self.table, dt_ms);
+    if (chrome_h > 0) {
+        for ([_]?Tree.Index{ widget_root, widget_tip, banner, stack }) |root| {
+            if (root) |index| self.tree.translate(index, 0, chrome_h);
+        }
+    }
     try self.painter.paint(&self.tree, &self.font, atlas);
 }
 
