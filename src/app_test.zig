@@ -101,6 +101,31 @@ test "App: cursor leave keeps the drag gate open for re-entry" {
     try testing.expect(!App.canExtendDrag(&selection, &pointer));
 }
 
+test "App: next press replaces a stale drag range after an unobserved release" {
+    const testing = std.testing;
+
+    var selection: sagara.Selection = .empty;
+    var pointer: App.Pointer = .{};
+    selection.phase = .dragging;
+    selection.range.start.set(1, 2, 0);
+    selection.range.end.set(3, 4, 0);
+    pointer.held.press(.left);
+
+    // Without pointer capture, an unobserved release outside leaves the drag
+    // active until the next click arrives.
+    try testing.expect(App.canExtendDrag(&selection, &pointer));
+    try testing.expect(selection.dragged());
+
+    // The next press overwrites both endpoints with the new anchor, clearing
+    // the stale range.
+    App.resetDragRange(&selection, 6, 1, 2);
+    try testing.expect(!selection.dragged());
+    try testing.expectEqual(@as(i32, 6), selection.range.start.row);
+    try testing.expectEqual(@as(u16, 1), selection.range.start.col);
+    try testing.expectEqual(@as(i64, 2), selection.range.start.captured_scroll_gen);
+    try testing.expectEqual(selection.range.start, selection.range.end);
+}
+
 test "App: selection release finalizes a drag even when Shift or reporting changed" {
     const testing = std.testing;
     const Event = App.SelectionEvent;

@@ -2700,8 +2700,7 @@ fn handleSelectionPress(self: *App, row: u16, col: u16, mods: input.Modifiers) v
 
     switch (self.selection.kind) {
         .character, .block => {
-            self.selection.range.start.set(anchor, grid_col, scroll_gen);
-            self.selection.range.end.set(anchor, grid_col, scroll_gen);
+            App.resetDragRange(&self.selection, anchor, grid_col, scroll_gen);
         },
         .word => {
             const left, const right = frame.wordsBoundsAt(&self.word_classifier, row, grid_col, self.word_classifier.option.join);
@@ -2739,8 +2738,17 @@ pub fn finalizeFocusLoss(selection: *sagara.Selection, pointer: *Pointer) void {
 }
 
 /// Whether pointer motion can still extend the current selection drag.
+/// Without pointer capture, a release outside the window may go unobserved;
+/// the next press replaces the stale range, so that residue lasts one click.
 pub fn canExtendDrag(selection: *const sagara.Selection, pointer: *const Pointer) bool {
     return pointer.held.isHeld(.left) and selection.phase == .dragging;
+}
+
+/// Replaces both endpoints of a character or block drag with the new press
+/// position. This also clears the range left by an unobserved release.
+pub fn resetDragRange(selection: *sagara.Selection, anchor: i32, col: u16, scroll_gen: i64) void {
+    selection.range.start.set(anchor, col, scroll_gen);
+    selection.range.end.set(anchor, col, scroll_gen);
 }
 
 /// Opens an OSC 8 link with the configured command. The URI comes from pty
