@@ -37,7 +37,7 @@ test {
     _ = @import("platform/wayland/root.zig");
     _ = @import("driver/root.zig");
     _ = @import("config/root.zig");
-    _ = @import("flag_set.zig");
+    _ = @import("flag_set_test.zig");
     _ = @import("chrome_test.zig");
     _ = @import("dimension_test.zig");
     _ = @import("hyperlink_test.zig");
