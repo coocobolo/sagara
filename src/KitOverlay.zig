@@ -173,16 +173,24 @@ pub const LinkHint = struct {
 /// The open link context menu. The URI is bounded by `UrlTable.max_len`; the
 /// tree borrows it until the next build.
 pub const LinkMenu = struct {
-    open: bool = false,
-    /// The state after a successful copy; the row turns green before closing.
-    copied: bool = false,
+    pub const Phase = union(enum) {
+        closed,
+        open,
+        /// Elapsed milliseconds since copy succeeded; closes at `copy_success_hold_ms`.
+        copied: u16,
+    };
+
+    phase: Phase = .closed,
     hover: bool = false,
-    copy_elapsed_ms: u32 = 0,
     motion: kit_motion.Mode = .full,
     x: f32 = 0,
     y: f32 = 0,
     uri: [UrlTable.max_len]u8 = undefined,
     len: usize = 0,
+
+    pub fn isOpen(self: *const LinkMenu) bool {
+        return self.phase != .closed;
+    }
 
     pub fn show(self: *LinkMenu, uri: []const u8, x: f32, y: f32) void {
         const n = @min(uri.len, self.uri.len);
@@ -190,20 +198,16 @@ pub const LinkMenu = struct {
         self.len = n;
         self.x = x;
         self.y = y;
-        self.open = true;
-        self.copied = false;
+        self.phase = .open;
         self.hover = false;
-        self.copy_elapsed_ms = 0;
     }
 
     pub fn markCopied(self: *LinkMenu) void {
-        self.copied = true;
-        self.copy_elapsed_ms = 0;
+        self.phase = .{ .copied = 0 };
     }
 
     pub fn close(self: *LinkMenu) void {
-        self.open = false;
-        self.copied = false;
+        self.phase = .closed;
         self.hover = false;
     }
 };
@@ -431,13 +435,19 @@ pub fn tick(self: *KitOverlay, dt_ms: u64) bool {
     const alert_changed = kit_alert.update(&self.alert, .{ .tick = dt });
     const dialog_changed = if (self.dialog.phase != .closed) alert_dialog.update(&self.dialog, .{ .tick = dt }) != .quiet else false;
     const lock_changed = if (self.lock_screen.isShown()) kit_lock.update(&self.lock_screen, .{ .tick = dt }) != .quiet else false;
-    const menu_changed = if (self.link_menu.open and self.link_menu.copied) blk: {
-        if (self.link_menu.motion == .none) self.link_menu.close() else {
-            self.link_menu.copy_elapsed_ms +|= dt;
-            if (self.link_menu.copy_elapsed_ms >= copy_success_hold_ms) self.link_menu.close();
-        }
-        break :blk true;
-    } else false;
+    const menu_changed = switch (self.link_menu.phase) {
+        .closed, .open => false,
+        .copied => |*elapsed| blk: {
+            if (self.link_menu.motion == .none) {
+                self.link_menu.close();
+            } else {
+                const step: u16 = @intCast(@min(dt, std.math.maxInt(u16)));
+                elapsed.* +|= step;
+                if (elapsed.* >= copy_success_hold_ms) self.link_menu.close();
+            }
+            break :blk true;
+        },
+    };
     return menu_changed or dialog_changed or lock_changed or (!scrim_up and (toasts_changed or alert_changed or self.motion == .moving));
 }
 
@@ -452,7 +462,7 @@ pub fn wakeMs(self: *const KitOverlay) ?u32 {
     best = minWake(best, self.dialog.phase.wakeMs());
     best = minWake(best, self.alert.wakeMs());
     if (!self.hasScrim()) {
-        if (self.motion == .moving or (self.link_menu.open and self.link_menu.copied)) {
+        if (self.motion == .moving or self.link_menu.phase == .copied) {
             best = minWake(best, kit_motion.frame_ms);
         }
         best = minWake(best, self.toasts.wakeMs());
@@ -464,7 +474,7 @@ pub fn wakeMs(self: *const KitOverlay) ?u32 {
 /// redraw is due. Toasts keep their time while it is over one of them.
 pub fn pointerMoved(self: *KitOverlay, x: f32, y: f32) bool {
     const id = self.tree.hitTest(x, y);
-    if (self.link_menu.open) {
+    if (self.link_menu.isOpen()) {
         const over = id == link_menu_copy_id;
         if (over == self.link_menu.hover) return false;
         self.link_menu.hover = over;
@@ -544,7 +554,7 @@ pub const Release = union(enum) {
 /// Whether the link context menu is open. The caller suppresses hover and
 /// terminal link activation while it is.
 pub fn linkMenuOpen(self: *const KitOverlay) bool {
-    return self.link_menu.open;
+    return self.link_menu.isOpen();
 }
 
 /// Opens the link context menu at `(x, y)` in logical pixels.
@@ -562,7 +572,7 @@ pub fn linkMenuUri(self: *const KitOverlay) []const u8 {
 /// pressed from here on; `release` is what takes them.
 pub fn press(self: *KitOverlay, x: f32, y: f32) Press {
     const id = self.tree.hitTest(x, y);
-    if (self.link_menu.open) {
+    if (self.link_menu.isOpen()) {
         if (id == link_menu_copy_id) return .taken;
         if (id != link_menu_layer_id) return .taken;
         self.link_menu.close();
@@ -603,7 +613,7 @@ pub fn press(self: *KitOverlay, x: f32, y: f32) Press {
 /// the kit, wherever the pointer is. The link menu counts even before a press
 /// because its layer and copy item need the same release path.
 pub fn holdsPress(self: *const KitOverlay) bool {
-    return self.link_menu.open or
+    return self.link_menu.isOpen() or
         self.lock_screen.touch == .pressed or
         self.dialog.pressed != alert_dialog.no_action or
         self.alert.touch == .pressed or
@@ -612,7 +622,7 @@ pub fn holdsPress(self: *const KitOverlay) bool {
 
 /// The left button was let go after a press the kit holds at `(x, y)`.
 pub fn release(self: *KitOverlay, x: f32, y: f32) Release {
-    if (self.link_menu.open) {
+    if (self.link_menu.isOpen()) {
         if (self.tree.hitTest(x, y) == link_menu_copy_id) {
             self.link_menu.markCopied();
             return .{ .link_menu = .copy };
@@ -735,7 +745,7 @@ fn build(self: *KitOverlay, atlas: *Atlas, width: f32, height: f32, theme: *cons
     const banner = try kit_alert.view(&self.alert, &self.tree, theme);
     const stack = try toast.view(&self.toasts, &self.tree, theme);
     const widget_tip = try kit_widget.viewTooltip(&self.wellbeing_widget, &self.tree, theme, width, height, self.tooltip_metrics);
-    if (self.link_menu.open) {
+    if (self.link_menu.isOpen()) {
         try self.viewLinkMenu(theme);
     } else if (link_hint) |hint| _ = try self.viewLinkHint(theme, width, hint);
     try self.tree.layout(self.font.measurer(), width, height);
@@ -835,7 +845,7 @@ fn viewLinkMenu(self: *KitOverlay, theme: *const Theme) !void {
         .radius = Theme.radius_md,
     });
     try self.tree.anchorAt(card, menu.x, menu.y);
-    const copied = menu.copied;
+    const copied = menu.phase == .copied;
     const row = try self.tree.open(.{
         .id = link_menu_copy_id,
         .pointer = .hand,
