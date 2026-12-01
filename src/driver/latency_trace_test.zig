@@ -154,7 +154,7 @@ test "a picked frame records blink and title" {
     worker.read(trace, "a", 3);
     trace.setCause(true, false);
     trace.framePicked(seq, 4);
-    try testing.expectEqual(latency_trace.cause_blink, trace.records[seq % latency_trace.capacity].cause);
+    try testing.expectEqual(latency_trace.Cause.of(.blink), trace.records[seq % latency_trace.capacity].cause);
 
     trace.setCause(false, true);
     const seq2 = trace.beginSend(5);
@@ -162,7 +162,7 @@ test "a picked frame records blink and title" {
     worker.flushed(trace, true, 6);
     worker.read(trace, "b", 7);
     trace.framePicked(seq2, 8);
-    try testing.expectEqual(latency_trace.cause_title, trace.records[seq2 % latency_trace.capacity].cause);
+    try testing.expectEqual(latency_trace.Cause.of(.title), trace.records[seq2 % latency_trace.capacity].cause);
 }
 
 test "output without the key byte is not the echo" {

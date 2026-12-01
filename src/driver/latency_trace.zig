@@ -32,6 +32,8 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
+const IntegerSet = @import("../flag_set.zig").IntegerSet;
+
 /// Whether this build records latency (`-Dtrace-latency`).
 pub const enabled = @import("build_options").trace_latency;
 
@@ -69,10 +71,15 @@ pub const stage_count = @typeInfo(Stage).@"enum".fields.len;
 /// Number of keys kept; older ones are overwritten.
 pub const capacity = 4096;
 
-/// Bit 0 of `Record.cause`: the frame's loop toggled a blink phase.
-pub const cause_blink: u8 = 1;
-/// Bit 1 of `Record.cause`: the frame's loop updated the window title.
-pub const cause_title: u8 = 2;
+/// Bit layout of `Record.cause`: frame-loop events captured on the picked frame.
+pub const CauseBits = packed struct(u8) {
+    blink: bool = false,
+    title: bool = false,
+    _: u6 = 0,
+};
+
+/// Frame-loop causes captured on a traced key record.
+pub const Cause = IntegerSet(CauseBits);
 
 /// One traced key. A zero timestamp means the stage wasn't reached.
 /// `extern` keeps `first` and `cause` in the padding after `seq`. The
@@ -84,8 +91,8 @@ pub const Record = extern struct {
     /// First byte of the key, copied by the worker from the input event.
     /// 0 means the worker has not seen a byte for this slot.
     first: u8 = 0,
-    /// `cause_blink` and `cause_title` for the frame that was picked.
-    cause: u8 = 0,
+    /// Frame-loop causes (`blink`, `title`) for the frame that was picked.
+    cause: Cause = .empty,
     t: [stage_count]u64 = @splat(0),
 };
 
@@ -122,7 +129,7 @@ pub const Trace = struct {
     /// A taken frame that hasn't been drawn yet.
     pending_draw: u32 = 0,
     /// Blink and title bits for the frame about to be picked.
-    frame_cause: u8 = 0,
+    frame_cause: Cause = .empty,
 
     pub fn create(gpa: Allocator) Allocator.Error!*Trace {
         const records = try gpa.create([capacity]Record);
@@ -181,10 +188,7 @@ pub const Trace = struct {
     /// Blink and title for the frame `renderFrame` is about to take.
     /// Stored on the record when that frame is picked.
     pub fn setCause(self: *Trace, blink: bool, title: bool) void {
-        var cause: u8 = 0;
-        if (blink) cause |= cause_blink;
-        if (title) cause |= cause_title;
-        self.frame_cause = cause;
+        self.frame_cause = .{ .bits = .{ .blink = blink, .title = title } };
     }
 
     /// `renderFrame` took a frame whose newest echo belongs to `seq`
@@ -231,8 +235,8 @@ pub const Trace = struct {
             try w.print("{d}", .{rec.seq});
             for (rec.t) |t| try w.print(",{d}", .{t});
             try w.print(",{d},{d}", .{
-                @intFromBool(rec.cause & cause_blink != 0),
-                @intFromBool(rec.cause & cause_title != 0),
+                @intFromBool(rec.cause.bits.blink),
+                @intFromBool(rec.cause.bits.title),
             });
             try w.writeByte('\n');
         }
