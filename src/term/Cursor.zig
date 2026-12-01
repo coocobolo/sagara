@@ -105,22 +105,3 @@ pub const Saved = struct {
 comptime {
     std.debug.assert(28 == @sizeOf(Saved));
 }
-
-test "Cursor: position and style shape" {
-    const c = Cursor{ .row = 5, .col = 12 };
-    const pos = c.position();
-    try std.testing.expectEqual(5, pos[0]);
-    try std.testing.expectEqual(12, pos[1]);
-    try std.testing.expectEqual(32, @sizeOf(Cursor));
-
-    try std.testing.expectEqual(Cursor.Style.Shape.block, Cursor.Style.blinking_block.shape());
-    try std.testing.expectEqual(Cursor.Style.Blink.on, Cursor.Style.blinking_block.blink());
-    try std.testing.expectEqual(Cursor.Style.Shape.underline, Cursor.Style.blinking_underline.shape());
-    try std.testing.expectEqual(Cursor.Style.Shape.beam, Cursor.Style.steady_beam.shape());
-    try std.testing.expectEqual(Cursor.Style.Blink.off, Cursor.Style.steady_beam.blink());
-
-    const saved = Saved{};
-    try std.testing.expectEqual(0, saved.row);
-    try std.testing.expectEqual(0, saved.col);
-    try std.testing.expectEqual(28, @sizeOf(Saved));
-}

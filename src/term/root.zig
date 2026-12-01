@@ -33,13 +33,13 @@ test {
     _ = @import("palette_test.zig");
     _ = @import("clipboard_test.zig");
     _ = @import("title_test.zig");
-    _ = @import("Cursor.zig");
+    _ = @import("cursor_test.zig");
     _ = @import("charset.zig");
     _ = @import("charset_test.zig");
     _ = @import("Style.zig");
     _ = @import("style_test.zig");
     _ = @import("url_table_test.zig");
-    _ = @import("cell.zig");
+    _ = @import("cell_test.zig");
     _ = @import("Frame.zig");
     std.testing.refAllDecls(@This());
 }
