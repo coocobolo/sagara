@@ -69,14 +69,6 @@ test "storage: a short file or a wrong magic is InvalidStateFile" {
     try testing.expectError(error.InvalidStateFile, storage.load(testing.io, try t.path(""), "magic.bin"));
 }
 
-test "storage: the state file has no implicit padding" {
-    inline for (.{ storage.Timer, storage.DayRecord, storage.PersistentData }) |T| {
-        comptime var sum: usize = 0;
-        inline for (std.meta.fields(T)) |f| sum += @sizeOf(f.type);
-        try testing.expectEqual(sum, @sizeOf(T));
-    }
-}
-
 test "storage: a saved waiting phase loads as waiting, not counted twice" {
     var t: StateTmp = .init();
     defer t.deinit();

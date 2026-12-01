@@ -105,7 +105,7 @@ pub const Timer = extern struct {
 };
 
 /// Version 3 of the state file, written as raw bytes in native byte order.
-/// Field order leaves no implicit padding (checked in a test).
+/// Field order leaves no implicit padding (checked at comptime).
 pub const PersistentData = extern struct {
     magic: u32 = magic,
     version: u32 = version,
@@ -161,6 +161,19 @@ pub const PersistentData = extern struct {
 
     pub const empty: PersistentData = .{};
 };
+
+comptime {
+    if (@sizeOf(AppUsage) != 20 or @sizeOf(Timer) != 16 or @sizeOf(DayRecord) != 184)
+        @compileError("wellbeing record layout changed; bump storage.version");
+    if (@sizeOf(PersistentData) != 2920 or @alignOf(PersistentData) != 8)
+        @compileError("wellbeing state-file layout changed; bump storage.version");
+    for (.{ AppUsage, Timer, DayRecord, PersistentData }) |T| {
+        var sum: usize = 0;
+        for (@typeInfo(T).@"struct".fields) |field| sum += @sizeOf(field.type);
+        if (sum != @sizeOf(T))
+            @compileError("wellbeing state-file struct has implicit padding; bump storage.version");
+    }
+}
 
 /// Decodes a version 3 state file. The file must have exactly the size of
 /// `PersistentData`, and `history_count` is bounded so a damaged file
