@@ -13,7 +13,11 @@ pub const Modifiers = packed struct(u8) {
     pub const none: Modifiers = .{};
 
     pub fn hasAny(self: Modifiers) bool {
-        return self.shift or self.ctrl or self.alt or self.super;
+        return @as(u8, @bitCast(self)) != 0;
+    }
+
+    pub fn eql(self: Modifiers, other: Modifiers) bool {
+        return @as(u8, @bitCast(self)) == @as(u8, @bitCast(other));
     }
 };
 

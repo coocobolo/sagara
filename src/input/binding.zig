@@ -67,7 +67,7 @@ pub const default_keymap: []const Binding = &.{
 /// The action bound to `key` with exactly `mods`, or null.
 pub fn matchBinding(bindings: []const Binding, key: Key, mods: Modifiers) ?Action {
     for (bindings) |b| {
-        if (b.key == key and @as(u8, @bitCast(b.mods)) == @as(u8, @bitCast(mods))) return b.action;
+        if (b.key == key and b.mods.eql(mods)) return b.action;
     }
     return null;
 }

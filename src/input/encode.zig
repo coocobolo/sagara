@@ -5,6 +5,7 @@
 
 const std = @import("std");
 
+const IntegerSet = @import("../flag_set.zig").IntegerSet;
 const Key = @import("key.zig").Key;
 const Modifiers = @import("key.zig").Modifiers;
 
@@ -137,26 +138,22 @@ const Out = struct {
 const Level = ModifyOtherKeys;
 
 /// Shift, Alt and Ctrl as xterm's state bits; the parameter is 1 + bits.
-const ModState = packed struct(u3) {
+const ModBits = packed struct(u3) {
     shift: bool = false,
     alt: bool = false,
     ctrl: bool = false,
-
-    const none: ModState = .{};
-
-    fn bits(self: ModState) u3 {
-        return @bitCast(self);
-    }
-
-    /// xtermStateToParam: 0 without modifiers, else 1 + Shift + 2 Alt + 4 Ctrl.
-    fn param(self: ModState) u8 {
-        return if (self.bits() == 0) 0 else @as(u8, self.bits()) + 1;
-    }
-
-    fn without(self: ModState, mask: ModState) ModState {
-        return @bitCast(self.bits() & ~mask.bits());
-    }
 };
+
+const ModState = IntegerSet(ModBits);
+
+comptime {
+    std.debug.assert(@sizeOf(ModState) == 1);
+}
+
+/// xtermStateToParam: 0 without modifiers, else 1 + Shift + 2 Alt + 4 Ctrl.
+fn modParam(state: ModState) u8 {
+    return if (state.isEmpty()) 0 else @as(u8, state.toInt()) + 1;
+}
 
 /// The X keysym of a key xterm counts as ordinary: an ASCII character
 /// after Shift (US layout), or one of the predefined keys between
@@ -214,16 +211,16 @@ const OtherKey = union(enum) {
 fn allowedModifiers(level: Level, state: ModState, key: OtherKey, ctrl_held: bool) ModState {
     var result = state;
     if (level != .full) {
-        if (key.isControlInput() and result.without(.{ .ctrl = true }).bits() == 0) {
-            if (level == .off) result.ctrl = false;
+        if (key.isControlInput() and result.differenceWith(.of(.ctrl)).isEmpty()) {
+            if (level == .off) result.remove(.ctrl);
         } else if (key == .tab or key == .enter) {
             // kept
         } else if (key.isControlAlias(ctrl_held)) {
-            if (result.without(.{ .ctrl = true, .shift = true }).bits() == 0) result = .none;
+            if (result.differenceWith(.initMany(&.{ .ctrl, .shift })).isEmpty()) result = .empty;
         } else if (!key.isPredefined()) {
-            if (!result.ctrl) result.shift = false;
+            if (!result.bits.ctrl) result.remove(.shift);
         }
-        if (result.alt and result.without(.{ .alt = true }).bits() == 0) result.alt = false;
+        if (result.bits.alt and result.differenceWith(.of(.alt)).isEmpty()) result.remove(.alt);
     }
     return result;
 }
@@ -231,34 +228,33 @@ fn allowedModifiers(level: Level, state: ModState, key: OtherKey, ctrl_held: boo
 /// ModifyOtherKeys: whether the key is sent as CSI 27 ; mod ; code ~.
 /// May turn `key` from Backspace into Delete (the backarrow toggle).
 fn modifiesOtherKey(level: Level, event: ModState, key: *OtherKey) bool {
-    const modify_parm = event.param();
-    if (modify_parm == 0) return false;
+    if (event.isEmpty()) return false;
     var state = event;
-    if (key.* == .backspace and !state.ctrl) key.* = .delete;
-    if (!key.isPredefined()) state = allowedModifiers(level, state, key.*, event.ctrl);
-    if (state.bits() == 0) return false;
+    if (key.* == .backspace and !state.bits.ctrl) key.* = .delete;
+    if (!key.isPredefined()) state = allowedModifiers(level, state, key.*, event.bits.ctrl);
+    if (state.isEmpty()) return false;
 
     return switch (level) {
         .off => false,
         .partial => switch (key.*) {
             .backspace, .delete => false,
-            .left_tab => state.without(.{ .shift = true }).param() != 0,
+            .left_tab => state.differenceWith(.of(.shift)).any(),
             .enter, .tab => true,
             else => if (key.isControlInput())
-                !(std.meta.eql(state, ModState{ .ctrl = true }) or std.meta.eql(state, ModState{ .shift = true }))
-            else if (key.isControlAlias(event.ctrl))
-                !std.meta.eql(state, ModState{ .shift = true }) and state.without(.{ .ctrl = true }).param() != 0
+                !(state.eql(.of(.ctrl)) or state.eql(.of(.shift)))
+            else if (key.isControlAlias(event.bits.ctrl))
+                !state.eql(.of(.shift)) and state.differenceWith(.of(.ctrl)).any()
             else
                 true,
         },
         .full => switch (key.*) {
-            .backspace => state.without(.{ .ctrl = true }).param() != 0,
-            .delete => state.param() != 0,
-            .left_tab => state.without(.{ .shift = true }).param() != 0,
+            .backspace => state.differenceWith(.of(.ctrl)).any(),
+            .delete => state.any(),
+            .left_tab => state.differenceWith(.of(.shift)).any(),
             .escape, .enter, .tab => true,
             .char => |ch| key.isControlInput() or
-                (std.meta.eql(state, ModState{ .shift = true }) and ch == ' ') or
-                state.without(.{ .shift = true }).param() != 0,
+                (state.eql(.of(.shift)) and ch == ' ') or
+                state.differenceWith(.of(.shift)).any(),
         },
     };
 }
@@ -269,13 +265,13 @@ fn modifiesOtherKey(level: Level, event: ModState, key: *OtherKey) bool {
 fn otherKeyReport(level: Level, event: ModState, key_in: OtherKey) ?struct { param: u8, code: u8 } {
     var key = key_in;
     if (!modifiesOtherKey(level, event, &key)) return null;
-    const state = allowedModifiers(level, event, key, event.ctrl);
-    if (state.bits() == 0) return null;
+    const state = allowedModifiers(level, event, key, event.bits.ctrl);
+    if (state.isEmpty()) return null;
     const code = switch (key) {
         .char => |ch| ch,
-        else => key.byte(event.ctrl),
+        else => key.byte(event.bits.ctrl),
     };
-    return .{ .param = state.param(), .code = code };
+    return .{ .param = modParam(state), .code = code };
 }
 
 comptime {
@@ -318,13 +314,13 @@ fn usLayout(key: Key) ?[2]u8 {
 /// ordinary key or xterm would send it the usual way.
 fn encodeOtherKey(level: Level, key: Key, mods: Modifiers, out: Out) ?[]const u8 {
     if (mods.super) return null;
-    const event: ModState = .{ .shift = mods.shift, .alt = mods.alt, .ctrl = mods.ctrl };
+    const event: ModState = .{ .bits = .{ .shift = mods.shift, .alt = mods.alt, .ctrl = mods.ctrl } };
     const other: OtherKey = switch (key) {
         .backspace => .backspace,
-        .tab => if (event.shift) .left_tab else .tab,
+        .tab => if (event.bits.shift) .left_tab else .tab,
         .enter => .enter,
         .escape => .escape,
-        else => .{ .char = (usLayout(key) orelse return null)[@intFromBool(event.shift)] },
+        else => .{ .char = (usLayout(key) orelse return null)[@intFromBool(event.bits.shift)] },
     };
     const report = otherKeyReport(level, event, other) orelse return null;
     return out.otherKey(report.param, report.code);

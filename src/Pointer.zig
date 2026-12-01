@@ -255,8 +255,7 @@ pub fn modsAfterEvent(event: PlatformEvents.KeyEvent) Modifiers {
 /// changed.
 pub fn updateMods(self: *Pointer, event: PlatformEvents.KeyEvent) Pacing.Effects {
     const mods = modsAfterEvent(event);
-    const mods_bits: u8 = @bitCast(mods);
-    if (mods_bits != @as(u8, @bitCast(self.mods_down))) {
+    if (!mods.eql(self.mods_down)) {
         self.mods_down = mods;
         return .of(.redraw);
     }
