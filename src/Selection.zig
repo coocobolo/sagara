@@ -45,17 +45,28 @@ pub fn resolveAnchor(position: anytype, total_lines_scrolled: i64, scrollback_us
     return anchor_now;
 }
 
+/// Keeps a column inside the active grid. An empty grid has no cells, so its
+/// only representable column is zero.
+pub fn clampColumn(col: u16, active_cols: u16) u16 {
+    if (active_cols == 0) return 0;
+    return @min(col, active_cols - 1);
+}
+
 /// Extracts UTF-8 text within `selection` from `screen` into `buf`.
 /// Performs zero dynamic allocations; returns number of bytes written.
 pub fn extractText(screen: anytype, selection: anytype, buf: []u8) usize {
+    if (screen.active_rows == 0 or screen.active_cols == 0 or buf.len == 0) return 0;
+
     const total_lines_scrolled = screen.total_lines_scrolled;
     const scrollback_used = screen.scrollbackUsedAs(i64);
 
     const start_anchor = resolveAnchor(selection.range.start, total_lines_scrolled, scrollback_used) orelse return 0;
     const end_anchor = resolveAnchor(selection.range.end, total_lines_scrolled, scrollback_used) orelse return 0;
 
-    const start_col: u16 = @intCast(selection.range.start.col);
-    const end_col: u16 = @intCast(selection.range.end.col);
+    // Anchors are clamped below, but columns come from pointer events and may
+    // exceed the active grid. Normalize once before any cell lookup.
+    const start_col: u16 = clampColumn(@intCast(selection.range.start.col), @intCast(screen.active_cols));
+    const end_col: u16 = clampColumn(@intCast(selection.range.end.col), @intCast(screen.active_cols));
 
     const lo_anchor, const lo_col, const hi_anchor, const hi_col = blk: {
         if (start_anchor < end_anchor or (start_anchor == end_anchor and start_col <= end_col)) {

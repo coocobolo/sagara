@@ -777,7 +777,7 @@ fn tickPointerIdle(self: *App, dt_ms: u64) void {
 
 /// The link id under the pointer in `frame`, or 0 for no linked cell.
 fn hoveredLinkId(self: *App, frame: *const FrameType) u16 {
-    const col, const row = self.mouseCellPos(self.pointer.x, self.pointer.y);
+    const col, const row = self.mouseCellPos(self.pointer.x, self.pointer.y, frame.active_cols, frame.active_rows);
     return frame.styleOf(frame.cellAt(row, col)).linkId();
 }
 
@@ -1177,8 +1177,8 @@ fn buildSelectionState(self: *App, frame: *const FrameType) ?SelectionState {
     const lo_row_i = if (start_is_lo) start_row_i else end_row_i;
     const hi_row_i = if (start_is_lo) end_row_i else start_row_i;
 
-    const lo_col_raw = if (start_is_lo) self.selection.range.start.col else self.selection.range.end.col;
-    const hi_col_raw = if (start_is_lo) self.selection.range.end.col else self.selection.range.start.col;
+    const lo_col_raw = sagara.Selection.clampColumn(if (start_is_lo) self.selection.range.start.col else self.selection.range.end.col, active_cols);
+    const hi_col_raw = sagara.Selection.clampColumn(if (start_is_lo) self.selection.range.end.col else self.selection.range.start.col, active_cols);
 
     // Both endpoints scrolled entirely out of view, nothing to draw.
     if (hi_row_i < 0 or lo_row_i > active_rows - 1) return null;
@@ -2450,7 +2450,7 @@ fn onKey(self: *App, event: PlatformKeyEvent) void {
     }
 }
 
-fn mouseCellPos(self: *App, xpos: f32, ypos: f32) struct { u16, u16 } {
+fn mouseCellPos(self: *App, xpos: f32, ypos: f32, grid_cols: u16, grid_rows: u16) struct { u16, u16 } {
     return Pointer.cellPosAt(
         xpos,
         ypos,
@@ -2458,8 +2458,8 @@ fn mouseCellPos(self: *App, xpos: f32, ypos: f32) struct { u16, u16 } {
         self.grid_origin[1],
         self.rasterizer.cell_width,
         self.rasterizer.cell_height,
-        terminal_option.max_cols,
-        terminal_option.max_rows,
+        grid_cols,
+        grid_rows,
     );
 }
 
@@ -2680,6 +2680,7 @@ fn copyLinkToClipboard(self: *App, uri: []const u8) void {
 
 fn handleSelectionPress(self: *App, row: u16, col: u16, mods: input.Modifiers) void {
     const frame = self.driver.getFrame();
+    const grid_col = sagara.Selection.clampColumn(col, frame.active_cols);
     const viewport_offset = @as(i32, @intCast(frame.viewport_offset));
     const anchor = @as(i32, row) - viewport_offset;
     const scroll_gen = frame.total_lines_scrolled;
@@ -2688,7 +2689,7 @@ fn handleSelectionPress(self: *App, row: u16, col: u16, mods: input.Modifiers) v
     const now_ms = self.platform.now(self.io) * 1000.0;
     self.selection.kind = self.pointer.detectClickKind(
         anchor,
-        col,
+        grid_col,
         now_ms,
         self.config.selection.mouse_double_click_interval_ms,
         scroll_gen,
@@ -2699,11 +2700,11 @@ fn handleSelectionPress(self: *App, row: u16, col: u16, mods: input.Modifiers) v
 
     switch (self.selection.kind) {
         .character, .block => {
-            self.selection.range.start.set(anchor, col, scroll_gen);
-            self.selection.range.end.set(anchor, col, scroll_gen);
+            self.selection.range.start.set(anchor, grid_col, scroll_gen);
+            self.selection.range.end.set(anchor, grid_col, scroll_gen);
         },
         .word => {
-            const left, const right = frame.wordsBoundsAt(&self.word_classifier, row, col, self.word_classifier.option.join);
+            const left, const right = frame.wordsBoundsAt(&self.word_classifier, row, grid_col, self.word_classifier.option.join);
             self.selection.range.start.set(anchor, left, scroll_gen);
             self.selection.range.end.set(anchor, right, scroll_gen);
         },
@@ -2796,10 +2797,10 @@ fn onMouseButton(self: *App, event: PlatformMouseButtonEvent) void {
     const shift_held = event.mods.shift;
     defer self.updatePointerShape(shift_held);
 
-    const col, const row = self.mouseCellPos(self.pointer.x, self.pointer.y);
+    const frame = self.driver.getFrame();
+    const col, const row = self.mouseCellPos(self.pointer.x, self.pointer.y, frame.active_cols, frame.active_rows);
     const driver_modes = self.driver.getModes();
     const mouse_reporting = driver_modes.mouse_reporting;
-    const frame = self.driver.getFrame();
     const scrollback_used = frame.scrollback_used;
 
     const modal_active = self.hasModalOverlay();
@@ -3074,7 +3075,8 @@ fn flushScroll(self: *App) void {
     const steps = self.pointer.drainScroll();
     if (steps == 0) return; // fractional remainder only, not a full line/step yet
 
-    const col, const row = self.mouseCellPos(self.pointer.x, self.pointer.y);
+    const frame = self.driver.getFrame();
+    const col, const row = self.mouseCellPos(self.pointer.x, self.pointer.y, frame.active_cols, frame.active_rows);
     const button: u8 = if (steps > 0) 64 else 65;
     const abs_steps: u16 = @intCast(@abs(steps));
 
@@ -3161,7 +3163,8 @@ fn onCursorPos(self: *App, x: f64, y: f64) void {
     // Scrollbar drag
     if (self.handleScrollbarDrag()) return;
 
-    const col, const row = self.mouseCellPos(self.pointer.x, self.pointer.y);
+    const frame = self.driver.getFrame();
+    const col, const row = self.mouseCellPos(self.pointer.x, self.pointer.y, frame.active_cols, frame.active_rows);
 
     const driver_modes = self.driver.getModes();
     const mouse_reporting = driver_modes.mouse_reporting;
@@ -3177,9 +3180,9 @@ fn onCursorPos(self: *App, x: f64, y: f64) void {
     const left_held = self.pointer.held.isHeld(.left);
 
     if (left_held and self.selection.phase == .dragging) {
-        const frame = self.driver.getFrame();
         if (frame.is_alternate) return;
 
+        const grid_col = sagara.Selection.clampColumn(col, frame.active_cols);
         const viewport_offset = @as(i32, @intCast(frame.viewport_offset));
         const anchor: i32 = @as(i32, row) - viewport_offset;
         const scroll_gen = frame.total_lines_scrolled;
@@ -3187,20 +3190,20 @@ fn onCursorPos(self: *App, x: f64, y: f64) void {
 
         switch (self.selection.kind) {
             .character, .block => {
-                _ = self.selection.range.set(.end, .{ .row = anchor, .col = col, .captured_scroll_gen = scroll_gen });
+                _ = self.selection.range.set(.end, .{ .row = anchor, .col = grid_col, .captured_scroll_gen = scroll_gen });
             },
             .word => {
                 const join_option = self.word_classifier.option.join;
                 // Union the drag-point's word bounds with the ORIGINAL click's word
                 // bounds, extending outward from the click, not re-snapping independently.
-                const left, const right = frame.wordsBoundsAt(&self.word_classifier, row, col, join_option);
+                const left, const right = frame.wordsBoundsAt(&self.word_classifier, row, grid_col, join_option);
 
                 const click_anchor = resolveAnchor(
                     self.pointer.last_click_pos,
                     scroll_gen,
                     scrollback_used,
                 ) orelse return; // click row evicted from scrollback, bail, don't extend a dead selection
-                const click_col = self.pointer.last_click_pos.col;
+                const click_col = sagara.Selection.clampColumn(self.pointer.last_click_pos.col, frame.active_cols);
                 const click_row_i = click_anchor + @as(i64, @intCast(frame.viewport_offset));
                 const click_row: usize = if (click_row_i >= 0 and click_row_i < frame.active_rows)
                     @intCast(click_row_i)
@@ -3208,7 +3211,7 @@ fn onCursorPos(self: *App, x: f64, y: f64) void {
                     @intCast(row);
                 const click_left, const click_right = frame.wordsBoundsAt(&self.word_classifier, click_row, click_col, join_option);
 
-                if (@as(i64, anchor) < click_anchor or (anchor == click_anchor and col < click_col)) {
+                if (@as(i64, anchor) < click_anchor or (anchor == click_anchor and grid_col < click_col)) {
                     // dragging backward: end snaps to the far-left word boundary,
                     // start stays pinned to the click's right boundary
                     self.selection.range.start.set(@intCast(click_anchor), click_right, scroll_gen);

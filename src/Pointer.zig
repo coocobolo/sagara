@@ -450,7 +450,8 @@ pub fn gridLayout(
 }
 
 /// Maps physical framebuffer pointer coordinates onto a grid cell `(col, row)`
-/// relative to `(origin_x, origin_y)`.
+/// relative to `(origin_x, origin_y)`. The last two arguments are the live grid
+/// bounds, not the screen's compile-time maxima.
 pub fn cellPosAt(
     xpos: f32,
     ypos: f32,
@@ -458,14 +459,14 @@ pub fn cellPosAt(
     origin_y: f32,
     cell_w: u16,
     cell_h: u16,
-    max_cols: u16,
-    max_rows: u16,
+    grid_cols: u16,
+    grid_rows: u16,
 ) struct { u16, u16 } {
-    if (cell_w == 0 or cell_h == 0 or max_cols == 0 or max_rows == 0) return .{ 0, 0 };
+    if (cell_w == 0 or cell_h == 0 or grid_cols == 0 or grid_rows == 0) return .{ 0, 0 };
     const local_x = @max(0.0, xpos - origin_x);
     const local_y = @max(0.0, ypos - origin_y);
-    const max_x: u32 = @as(u32, max_cols - 1) * @as(u32, cell_w);
-    const max_y: u32 = @as(u32, max_rows - 1) * @as(u32, cell_h);
+    const max_x: u32 = @as(u32, grid_cols - 1) * @as(u32, cell_w);
+    const max_y: u32 = @as(u32, grid_rows - 1) * @as(u32, cell_h);
     const col: u16 = @intCast(saturate.floatToInt(u32, local_x, 0, max_x) / cell_w);
     const row: u16 = @intCast(saturate.floatToInt(u32, local_y, 0, max_y) / cell_h);
     return .{ col, row };
