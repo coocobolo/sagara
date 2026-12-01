@@ -1939,7 +1939,7 @@ pub fn rowVisible(state: *const State, idx: u16, cfg: *const Config) bool {
 }
 
 fn pageSections(page: Page, out: *[max_section_count]keys.Section) []const keys.Section {
-    var seen = std.EnumSet(keys.Section).initEmpty();
+    var seen: std.EnumSet(keys.Section) = .empty;
     var count: usize = 0;
     for (row_infos, 0..) |info, i| {
         const idx: u16 = @intCast(i);
