@@ -759,6 +759,8 @@ pub fn Terminal(comptime option: Option) type {
         osc_mode: enum { collect, clipboard } = .collect,
         /// OSC 52 decoding and the pending clipboard request.
         clipboard: Clipboard,
+        /// Allocator passed to `init`, used only for lazy OSC 52 buffer growth.
+        allocator: std.mem.Allocator,
         /// The OSC string being collected. One longer than the buffer is dropped.
         osc: StringCollector(osc_buf_len) = .{},
 
@@ -779,8 +781,8 @@ pub fn Terminal(comptime option: Option) type {
 
         pub const ColorTarget = DynamicColor;
 
-        /// Allocates both screens and the clipboard buffer. Release with
-        /// `deinit`.
+        /// Allocates both screens. The OSC 52 clipboard buffer is allocated
+        /// lazily on first write. Release with `deinit`.
         pub fn init(alloc: std.mem.Allocator) std.mem.Allocator.Error!Self {
             var primary: ScreenType = try .init(alloc, .primary);
             errdefer primary.deinit(alloc);
@@ -790,7 +792,8 @@ pub fn Terminal(comptime option: Option) type {
             return .{
                 .primary = primary,
                 .alternate = alternate,
-                .clipboard = try .init(alloc, option.max_clipboard_bytes),
+                .clipboard = .init(option.max_clipboard_bytes),
+                .allocator = alloc,
                 .parser = .{},
                 .events = .{},
             };
@@ -1050,7 +1053,7 @@ pub fn Terminal(comptime option: Option) type {
         /// Parser callback: appends one payload byte to the active OSC string.
         pub fn oscPut(self: *Self, byte: u8) void {
             switch (self.osc_mode) {
-                .clipboard => return self.clipboard.put(&.{byte}),
+                .clipboard => return self.clipboard.put(self.allocator, &.{byte}),
                 .collect => {},
             }
             self.osc.put(byte);
@@ -1074,7 +1077,7 @@ pub fn Terminal(comptime option: Option) type {
             }
             if (rest.len == 0) return;
             switch (self.osc_mode) {
-                .clipboard => return self.clipboard.put(rest),
+                .clipboard => return self.clipboard.put(self.allocator, rest),
                 .collect => self.osc.putSlice(rest),
             }
         }
@@ -1085,7 +1088,7 @@ pub fn Terminal(comptime option: Option) type {
                 .clipboard => {
                     self.osc_mode = .collect;
                     self.osc.reset();
-                    if (self.clipboard.end()) self.events.set(.clipboard);
+                    if (self.clipboard.end(self.allocator)) self.events.set(.clipboard);
                     return;
                 },
                 .collect => {},

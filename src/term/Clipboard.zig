@@ -17,6 +17,7 @@ const Clipboard = @This();
 
 const decoder = std.base64.standard.Decoder;
 const tail_decoder = std.base64.standard_no_pad.Decoder;
+const initial_capacity: usize = 4096;
 
 pub const Targets = packed struct(u8) {
     clipboard: bool = false,
@@ -57,11 +58,13 @@ const State = enum {
     overflow,
 };
 
-/// Decoded data of the pending or in-progress write. Owned; its length is
-/// the most a write can hold.
-buf: []u8,
+/// Decoded data of the pending or in-progress write. Owned; lazily allocated
+/// and grown geometrically up to `max_len` on first write data.
+buf: []u8 = &.{},
+/// Maximum decoded bytes a write may hold.
+max_len: usize,
 request: Request = .none,
-/// Writes dropped because they did not fit in `buf`.
+/// Writes dropped because they did not fit in `max_len` or allocation failed.
 dropped: u32 = 0,
 
 state: State = .idle,
@@ -72,15 +75,33 @@ len: usize = 0,
 carry: [4]u8 = undefined,
 carry_len: u8 = 0,
 
-/// Allocates a buffer for writes of up to `max_len` decoded bytes.
-pub fn init(gpa: std.mem.Allocator, max_len: usize) std.mem.Allocator.Error!Clipboard {
-    return .{ .buf = try gpa.alloc(u8, max_len) };
+/// Initializes a decoder for writes of up to `max_len` decoded bytes without
+/// allocating; `buf` is allocated on the first non-empty write.
+pub fn init(max_len: usize) Clipboard {
+    return .{ .max_len = max_len };
 }
 
-/// Frees the OSC 52 staging buffer allocated by `init`.
+/// Frees the OSC 52 staging buffer if one was allocated.
 pub fn deinit(self: *Clipboard, gpa: std.mem.Allocator) void {
-    gpa.free(self.buf);
+    if (self.buf.len > 0) gpa.free(self.buf);
     self.* = undefined;
+}
+
+/// Ensures `self.buf` can hold `needed` bytes (at most `max_len`). Returns
+/// false on overflow or allocation failure without invalidating existing `buf`.
+fn ensureCapacity(self: *Clipboard, gpa: std.mem.Allocator, needed: usize) bool {
+    if (needed > self.max_len) return false;
+    if (needed <= self.buf.len) return true;
+    var next_cap: usize = if (self.buf.len == 0) @min(initial_capacity, self.max_len) else self.buf.len;
+    while (next_cap < needed) {
+        next_cap = @min(next_cap *| 2, self.max_len);
+    }
+    if (self.buf.len == 0) {
+        self.buf = gpa.alloc(u8, next_cap) catch return false;
+    } else {
+        self.buf = gpa.realloc(self.buf, next_cap) catch return false;
+    }
+    return true;
 }
 
 /// Starts a new OSC 52. It replaces a pending request, even if the new one
@@ -94,7 +115,7 @@ pub fn begin(self: *Clipboard) void {
 }
 
 /// Feeds the next bytes of the sequence. They may be split anywhere.
-pub fn put(self: *Clipboard, bytes: []const u8) void {
+pub fn put(self: *Clipboard, gpa: std.mem.Allocator, bytes: []const u8) void {
     var rest = bytes;
     while (rest.len > 0) {
         switch (self.state) {
@@ -115,7 +136,7 @@ pub fn put(self: *Clipboard, bytes: []const u8) void {
                     else => {}, // secondary, cut buffers, unknown
                 }
             },
-            .data => rest = self.putData(rest),
+            .data => rest = self.putData(gpa, rest),
             .padded, .query => self.state = .invalid,
         }
     }
@@ -123,7 +144,7 @@ pub fn put(self: *Clipboard, bytes: []const u8) void {
 
 /// Decodes as much of `bytes` as forms whole groups of four, keeping the
 /// rest in `carry`, and returns what is left for the next state.
-fn putData(self: *Clipboard, bytes: []const u8) []const u8 {
+fn putData(self: *Clipboard, gpa: std.mem.Allocator, bytes: []const u8) []const u8 {
     var rest = bytes;
     if (self.len == 0 and self.carry_len == 0 and rest[0] == '?') {
         self.state = .query;
@@ -135,7 +156,7 @@ fn putData(self: *Clipboard, bytes: []const u8) []const u8 {
         rest = rest[1..];
         if (self.carry_len == 4) {
             self.carry_len = 0;
-            self.decodeGroups(&self.carry);
+            self.decodeGroups(gpa, &self.carry);
             if (self.state != .data) return rest;
         }
     }
@@ -143,7 +164,7 @@ fn putData(self: *Clipboard, bytes: []const u8) []const u8 {
     // `carry` is empty here: the loop above emptied it or used up `rest`.
     const whole = rest.len - rest.len % 4;
     if (whole > 0) {
-        self.decodeGroups(rest[0..whole]);
+        self.decodeGroups(gpa, rest[0..whole]);
         rest = rest[whole..];
         if (self.state != .data) return rest;
     }
@@ -154,10 +175,14 @@ fn putData(self: *Clipboard, bytes: []const u8) []const u8 {
 
 /// Decodes whole groups of four. `=` may only end the last group, and then
 /// ends the data.
-fn decodeGroups(self: *Clipboard, groups: []const u8) void {
+fn decodeGroups(self: *Clipboard, gpa: std.mem.Allocator, groups: []const u8) void {
     std.debug.assert(groups.len % 4 == 0);
     const size = decoder.calcSizeForSlice(groups) catch unreachable; // a multiple of 4
-    if (size > self.buf.len - self.len) {
+    if (size > self.max_len - self.len) {
+        self.state = .overflow;
+        return;
+    }
+    if (size > 0 and !self.ensureCapacity(gpa, self.len + size)) {
         self.state = .overflow;
         return;
     }
@@ -170,7 +195,7 @@ fn decodeGroups(self: *Clipboard, groups: []const u8) void {
 }
 
 /// Ends the sequence. Returns true when it left a request to take.
-pub fn end(self: *Clipboard) bool {
+pub fn end(self: *Clipboard, gpa: std.mem.Allocator) bool {
     const state = self.state;
     self.state = .idle;
     switch (state) {
@@ -181,7 +206,7 @@ pub fn end(self: *Clipboard) bool {
             self.dropped +|= 1;
             return false;
         },
-        .data => switch (self.decodeTail()) {
+        .data => switch (self.decodeTail(gpa)) {
             .ok => {},
             .invalid => self.len = 0,
             .overflow => {
@@ -203,11 +228,12 @@ pub fn end(self: *Clipboard) bool {
 }
 
 /// Decodes the 2 or 3 characters left without padding; 1 is not base64.
-fn decodeTail(self: *Clipboard) enum { ok, invalid, overflow } {
+fn decodeTail(self: *Clipboard, gpa: std.mem.Allocator) enum { ok, invalid, overflow } {
     const tail = self.carry[0..self.carry_len];
     if (tail.len == 0) return .ok;
     const size = tail_decoder.calcSizeForSlice(tail) catch return .invalid;
-    if (size > self.buf.len - self.len) return .overflow;
+    if (size > self.max_len - self.len) return .overflow;
+    if (size > 0 and !self.ensureCapacity(gpa, self.len + size)) return .overflow;
     tail_decoder.decode(self.buf[self.len..][0..size], tail) catch return .invalid;
     self.len += size;
     return .ok;

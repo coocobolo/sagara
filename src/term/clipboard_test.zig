@@ -7,15 +7,15 @@ const Clipboard = @import("Clipboard.zig");
 /// then one byte at a time, and checks both give the same request.
 fn run(cb: *Clipboard, body: []const u8) !struct { bool, Clipboard.Request, []const u8 } {
     cb.begin();
-    cb.put(body);
-    const whole_made = cb.end();
+    cb.put(testing.allocator, body);
+    const whole_made = cb.end(testing.allocator);
     const whole_request, const whole_data = cb.take();
     var whole_copy: [64]u8 = undefined;
     @memcpy(whole_copy[0..whole_data.len], whole_data);
 
     cb.begin();
-    for (body) |b| cb.put(&.{b});
-    const made = cb.end();
+    for (body) |b| cb.put(testing.allocator, &.{b});
+    const made = cb.end(testing.allocator);
     const request, const data = cb.take();
     try testing.expectEqual(whole_made, made);
     try testing.expectEqual(whole_request, request);
@@ -24,7 +24,7 @@ fn run(cb: *Clipboard, body: []const u8) !struct { bool, Clipboard.Request, []co
 }
 
 test "Clipboard: decodes a write whatever the split" {
-    var cb: Clipboard = try .init(testing.allocator, 64);
+    var cb: Clipboard = .init(64);
     defer cb.deinit(testing.allocator);
 
     for ([_]struct { []const u8, []const u8 }{
@@ -44,7 +44,7 @@ test "Clipboard: decodes a write whatever the split" {
 }
 
 test "Clipboard: targets c, s and empty mean the clipboard, p primary, the rest nothing" {
-    var cb: Clipboard = try .init(testing.allocator, 64);
+    var cb: Clipboard = .init(64);
     defer cb.deinit(testing.allocator);
 
     for ([_]struct { []const u8, Clipboard.Targets }{
@@ -67,7 +67,7 @@ test "Clipboard: targets c, s and empty mean the clipboard, p primary, the rest 
 }
 
 test "Clipboard: data that is neither base64 nor ? clears" {
-    var cb: Clipboard = try .init(testing.allocator, 64);
+    var cb: Clipboard = .init(64);
     defer cb.deinit(testing.allocator);
 
     for ([_][]const u8{
@@ -87,7 +87,7 @@ test "Clipboard: data that is neither base64 nor ? clears" {
 }
 
 test "Clipboard: ? asks for the selection" {
-    var cb: Clipboard = try .init(testing.allocator, 64);
+    var cb: Clipboard = .init(64);
     defer cb.deinit(testing.allocator);
 
     const made, const request, _ = try run(&cb, "c;?");
@@ -96,15 +96,15 @@ test "Clipboard: ? asks for the selection" {
 }
 
 test "Clipboard: a write too big is dropped whole and counted" {
-    var cb: Clipboard = try .init(testing.allocator, 4);
+    var cb: Clipboard = .init(4);
     defer cb.deinit(testing.allocator);
 
     // "hello" is 5 bytes, one more than the buffer, padded and unpadded.
     for ([_][]const u8{ "c;aGVsbG8=", "c;aGVsbG8" }) |body| {
         const dropped = cb.dropped;
         cb.begin();
-        cb.put(body);
-        try testing.expect(!cb.end());
+        cb.put(testing.allocator, body);
+        try testing.expect(!cb.end(testing.allocator));
         try testing.expectEqual(Clipboard.Request.none, cb.take()[0]);
         try testing.expectEqual(dropped + 1, cb.dropped);
     }
@@ -115,19 +115,19 @@ test "Clipboard: a write too big is dropped whole and counted" {
 }
 
 test "Clipboard: no Pd, no request; a new sequence replaces a pending one" {
-    var cb: Clipboard = try .init(testing.allocator, 64);
+    var cb: Clipboard = .init(64);
     defer cb.deinit(testing.allocator);
 
     cb.begin();
-    cb.put("c");
-    try testing.expect(!cb.end());
+    cb.put(testing.allocator, "c");
+    try testing.expect(!cb.end(testing.allocator));
 
     cb.begin();
-    cb.put("c;aGk=");
-    try testing.expect(cb.end());
+    cb.put(testing.allocator, "c;aGk=");
+    try testing.expect(cb.end(testing.allocator));
     cb.begin(); // not taken: replaced
-    cb.put("c;?");
-    try testing.expect(cb.end());
+    cb.put(testing.allocator, "c;?");
+    try testing.expect(cb.end(testing.allocator));
     try testing.expectEqual(Clipboard.Request{ .read = .{ .clipboard = true } }, cb.take()[0]);
     try testing.expectEqual(Clipboard.Request.none, cb.take()[0]);
 }
@@ -137,15 +137,15 @@ test "Clipboard: no Pd, no request; a new sequence replaces a pending one" {
 fn feedSplit(cb: *Clipboard, body: []const u8, split: ?usize) bool {
     cb.begin();
     if (split) |k| {
-        cb.put(body[0..k]);
-        cb.put(body[k..]);
-    } else for (body) |b| cb.put(&.{b});
-    return cb.end();
+        cb.put(testing.allocator, body[0..k]);
+        cb.put(testing.allocator, body[k..]);
+    } else for (body) |b| cb.put(testing.allocator, &.{b});
+    return cb.end(testing.allocator);
 }
 
 test "Clipboard: every length, both paddings and every split decode to the original bytes" {
     const max = 256;
-    var cb: Clipboard = try .init(testing.allocator, max);
+    var cb: Clipboard = .init(max);
     defer cb.deinit(testing.allocator);
     var prng: std.Random.DefaultPrng = .init(0x52);
 
@@ -186,4 +186,49 @@ test "Clipboard: every length, both paddings and every split decode to the origi
             }
         }
     };
+}
+
+test "Clipboard: lazy allocation skips init, queries, clears, and grows geometrically on write" {
+    // Init, query, and empty clear allocate nothing.
+    var cb: Clipboard = .init(1 << 20);
+    defer cb.deinit(testing.allocator);
+    try testing.expectEqual(@as(usize, 0), cb.buf.len);
+
+    cb.begin();
+    cb.put(testing.failing_allocator, "c;?");
+    try testing.expect(cb.end(testing.failing_allocator));
+    try testing.expectEqual(Clipboard.Request{ .read = .{ .clipboard = true } }, cb.take()[0]);
+    try testing.expectEqual(@as(usize, 0), cb.buf.len);
+
+    cb.begin();
+    cb.put(testing.failing_allocator, "c;");
+    try testing.expect(cb.end(testing.failing_allocator));
+    try testing.expectEqualStrings("", cb.take()[1]);
+    try testing.expectEqual(@as(usize, 0), cb.buf.len);
+
+    // OOM on first write transitions to overflow and increments dropped cleanly.
+    cb.begin();
+    cb.put(testing.failing_allocator, "c;aGVsbG8=");
+    try testing.expect(!cb.end(testing.failing_allocator));
+    try testing.expectEqual(@as(u32, 1), cb.dropped);
+    try testing.expectEqual(@as(usize, 0), cb.buf.len);
+
+    // Small write allocates 4 KiB, not 1 MiB.
+    cb.begin();
+    cb.put(testing.allocator, "c;aGVsbG8=");
+    try testing.expect(cb.end(testing.allocator));
+    try testing.expectEqualStrings("hello", cb.take()[1]);
+    try testing.expectEqual(@as(usize, 4096), cb.buf.len);
+
+    // Larger write grows geometrically past 4 KiB without jumping to 1 MiB.
+    var big: [6000]u8 = undefined;
+    for (&big, 0..) |*b, i| b.* = @truncate(i);
+    var enc: [std.base64.standard.Encoder.calcSize(big.len)]u8 = undefined;
+    const encoded = std.base64.standard.Encoder.encode(&enc, &big);
+    cb.begin();
+    cb.put(testing.allocator, "c;");
+    cb.put(testing.allocator, encoded);
+    try testing.expect(cb.end(testing.allocator));
+    try testing.expectEqualSlices(u8, &big, cb.take()[1]);
+    try testing.expectEqual(@as(usize, 8192), cb.buf.len);
 }
