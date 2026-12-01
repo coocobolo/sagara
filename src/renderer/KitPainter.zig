@@ -55,6 +55,25 @@ pub const Instance = extern struct {
     clip_radius: f32 = 0,
 };
 
+comptime {
+    if (@sizeOf(Instance) != 64 or @alignOf(Instance) != 4)
+        @compileError("KitPainter.Instance stride changed; update VBO layout and shaders/kit.vert");
+    var field_sum: usize = 0;
+    for (@typeInfo(Instance).@"struct".fields) |field| field_sum += @sizeOf(field.type);
+    if (field_sum != @sizeOf(Instance))
+        @compileError("KitPainter.Instance has implicit padding; update VBO layout");
+    if (@offsetOf(Instance, "rect") != 0 or
+        @offsetOf(Instance, "fill") != 16 or
+        @offsetOf(Instance, "border") != 20 or
+        @offsetOf(Instance, "params") != 24 or
+        @offsetOf(Instance, "kind") != 32 or
+        @offsetOf(Instance, "clip") != 36 or
+        @offsetOf(Instance, "arc") != 44 or
+        @offsetOf(Instance, "clip_round") != 52 or
+        @offsetOf(Instance, "clip_radius") != 60)
+        @compileError("KitPainter.Instance attribute offsets changed; update initInPlace and shaders/kit.vert");
+}
+
 pub const Clip = [4]i16;
 pub const no_clip: Clip = .{ std.math.minInt(i16), std.math.minInt(i16), std.math.maxInt(i16), std.math.maxInt(i16) };
 
