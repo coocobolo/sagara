@@ -45,7 +45,7 @@ test "App: isValidContentScale rejects zero, negative, and non-finite scales" {
     try testing.expect(!App.isValidContentScale(std.math.inf(f32)));
 }
 
-test "App: losing pointer contact finalizes a drag and clears held buttons" {
+test "App: focus loss finalizes a drag and clears held buttons" {
     const testing = std.testing;
 
     var selection: sagara.Selection = .empty;
@@ -55,7 +55,7 @@ test "App: losing pointer contact finalizes a drag and clears held buttons" {
     selection.range.end.set(3, 4, 0);
     pointer.held.press(.left);
     pointer.held.press(.middle);
-    App.finalizeLostDrag(&selection, &pointer);
+    App.finalizeFocusLoss(&selection, &pointer);
     try testing.expectEqual(sagara.Selection.Phase.selected, selection.phase);
     try testing.expect(pointer.held.dragged() == null);
 
@@ -64,7 +64,7 @@ test "App: losing pointer contact finalizes a drag and clears held buttons" {
     selection.phase = .dragging;
     pointer.held = .{};
     pointer.held.press(.left);
-    App.finalizeLostDrag(&selection, &pointer);
+    App.finalizeFocusLoss(&selection, &pointer);
     try testing.expectEqual(sagara.Selection.Phase.none, selection.phase);
     try testing.expect(pointer.held.dragged() == null);
 
@@ -75,9 +75,30 @@ test "App: losing pointer contact finalizes a drag and clears held buttons" {
     selection.range.end.set(1, 5, 0);
     pointer.held = .{};
     pointer.held.press(.right);
-    App.finalizeLostDrag(&selection, &pointer);
+    App.finalizeFocusLoss(&selection, &pointer);
     try testing.expectEqual(sagara.Selection.Phase.selected, selection.phase);
     try testing.expect(pointer.held.dragged() == null);
+}
+
+test "App: cursor leave keeps the drag gate open for re-entry" {
+    const testing = std.testing;
+
+    var selection: sagara.Selection = .empty;
+    var pointer: App.Pointer = .{};
+    selection.phase = .dragging;
+    selection.range.start.set(1, 2, 0);
+    selection.range.end.set(3, 4, 0);
+    pointer.held.press(.left);
+
+    // The button is still held after the pointer leaves and comes back, so
+    // the next motion must still extend the selection.
+    try testing.expect(App.canExtendDrag(&selection, &pointer));
+    try testing.expectEqual(sagara.Selection.Phase.dragging, selection.phase);
+    try testing.expect(pointer.held.isHeld(.left));
+
+    // Focus loss, unlike cursor leave, does end the drag.
+    App.finalizeFocusLoss(&selection, &pointer);
+    try testing.expect(!App.canExtendDrag(&selection, &pointer));
 }
 
 test "App: selection release finalizes a drag even when Shift or reporting changed" {

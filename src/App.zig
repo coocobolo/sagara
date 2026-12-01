@@ -2730,12 +2730,17 @@ fn handleSelectionRelease(self: *App) void {
     finishDrag(&self.selection);
 }
 
-/// Finalizes a drag and forgets buttons whose release the window cannot observe.
-/// Focus loss and cursor leave share this path: no mouse-release event will
-/// arrive for a button held when contact was lost.
-pub fn finalizeLostDrag(selection: *sagara.Selection, pointer: *Pointer) void {
+/// Finalizes a drag on focus loss and forgets held buttons: the window can no
+/// longer observe their release. A mere cursor leave does not do this — the
+/// button may still be held, and motion on re-entry extends the selection.
+pub fn finalizeFocusLoss(selection: *sagara.Selection, pointer: *Pointer) void {
     finishDrag(selection);
     pointer.held = .{};
+}
+
+/// Whether pointer motion can still extend the current selection drag.
+pub fn canExtendDrag(selection: *const sagara.Selection, pointer: *const Pointer) bool {
+    return pointer.held.isHeld(.left) and selection.phase == .dragging;
 }
 
 /// Opens an OSC 8 link with the configured command. The URI comes from pty
@@ -3138,7 +3143,8 @@ fn sendMouseMotion(self: *App, col: u16, row: u16) void {
 /// pointer is.
 fn onCursorEnter(self: *App, entered: bool) void {
     if (entered) return;
-    App.finalizeLostDrag(&self.selection, &self.pointer);
+    // Leave does not end the drag: the button may still be held, and the
+    // motion that follows re-entry carries the new endpoint.
     self.showPointer();
     if (self.kit_overlay) |overlay| {
         if (overlay.pointerLeft()) self.applyEffects(.of(.redraw));
@@ -3177,9 +3183,7 @@ fn onCursorPos(self: *App, x: f64, y: f64) void {
         return;
     }
 
-    const left_held = self.pointer.held.isHeld(.left);
-
-    if (left_held and self.selection.phase == .dragging) {
+    if (App.canExtendDrag(&self.selection, &self.pointer)) {
         if (frame.is_alternate) return;
 
         const grid_col = sagara.Selection.clampColumn(col, frame.active_cols);
@@ -3247,7 +3251,7 @@ fn onFocus(self: *App, focused: bool) void {
         self.window_focused = focused;
         if (!focused) {
             self.pointer.clearMods();
-            App.finalizeLostDrag(&self.selection, &self.pointer);
+            App.finalizeFocusLoss(&self.selection, &self.pointer);
         }
         self.syncWindowEffects();
         self.applyEffects(.initMany(&.{ .redraw, .renderer_dirty }));
