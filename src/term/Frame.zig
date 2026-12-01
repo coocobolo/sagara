@@ -34,6 +34,11 @@ pub const GraphemeEntry = struct {
     cps: [max_cluster_len]u21,
 };
 
+comptime {
+    if (@sizeOf(GraphemeEntry) != 72 or @alignOf(GraphemeEntry) != 4)
+        @compileError("Frame.GraphemeEntry layout changed; recheck frame size budget");
+}
+
 /// Cursor state captured for a viewport frame.
 pub const CursorSnapshot = struct {
     row: u16 = 0,
