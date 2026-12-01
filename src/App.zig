@@ -2919,11 +2919,6 @@ fn onMouseButton(self: *App, event: PlatformMouseButtonEvent) void {
                     },
                 }
             }
-            if (!event.mods.ctrl and !event.mods.shift and !event.mods.alt and !event.mods.super and
-                self.openLinkMenuAt(frame, row, col, self.pointer.x / self.content_scale, self.pointer.y / self.content_scale))
-            {
-                return;
-            }
             if (modal_active) return;
             if (scrollback_used > 0 and self.handleScrollbarClick()) return;
         } else {
