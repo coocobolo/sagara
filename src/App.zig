@@ -960,10 +960,10 @@ fn renderFrame(self: *App) !bool {
                 log.err("cannot prepare ASCII overlay: {t}", .{err});
             };
             ascii_ready = true;
-            if (!self.ascii_state.drawn_last) frame.dirty.overlay = true;
+            if (!self.ascii_state.drawn_last) frame.dirty.insert(.overlay);
         }
     } else if (self.ascii_state.drawn_last) {
-        frame.dirty.overlay = true;
+        frame.dirty.insert(.overlay);
     }
 
     var link_hint: ?KitOverlay.LinkHint = null;
@@ -986,7 +986,7 @@ fn renderFrame(self: *App) !bool {
         // The size `handleResize` last saw: asking the window is a
         // round trip to the X server on every frame.
         if (overlay.buildFrame(atlas, fb_width / self.content_scale, fb_height / self.content_scale, background, link_hint)) {
-            frame.dirty.overlay = true;
+            frame.dirty.insert(.overlay);
         }
         frame.overlay_has_modal = overlay.hasScrim() and !ascii_ready;
     }

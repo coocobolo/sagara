@@ -611,11 +611,11 @@ pub fn Builder(comptime option: Option) type {
                         self.last_cursor.glyph,
                         self.last_cursor.glyph_fg,
                     ),
-                    .dirty = .{
+                    .dirty = .{ .bits = .{
                         .blink = blink_changed,
                         .scrollbar = scrollbar_changed,
                         .cursor = cursor_changed or blink_changed,
-                    },
+                    } },
                     .scrollbar_state = new_scrollbar,
                     .selection_instances = self.selection_buffer.items,
                 };
@@ -661,12 +661,12 @@ pub fn Builder(comptime option: Option) type {
                         self.last_cursor.glyph,
                         self.last_cursor.glyph_fg,
                     ),
-                    .dirty = .{
+                    .dirty = .{ .bits = .{
                         .selection = true,
                         .blink = blink_changed,
                         .scrollbar = scrollbar_changed,
                         .cursor = cursor_changed or blink_changed,
-                    },
+                    } },
                 };
             }
 
@@ -723,13 +723,13 @@ pub fn Builder(comptime option: Option) type {
                     self.last_cursor.glyph,
                     self.last_cursor.glyph_fg,
                 ),
-                .dirty = .{
+                .dirty = .{ .bits = .{
                     .cells = true,
                     .blink = blink_changed,
                     .cursor = true,
                     .selection = selection_changed,
                     .scrollbar = scrollbar_changed,
-                },
+                } },
             };
         }
 

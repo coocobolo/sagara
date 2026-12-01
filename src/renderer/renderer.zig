@@ -238,7 +238,7 @@ pub fn Renderer(comptime option: TerminalOption) type {
                 .scrollbar_hover = self.scrollbar.hover,
                 .blink_rapid_on = cursor_state.blink_rapid_on,
             };
-            const terminal_dirty = frame.dirty.cells or frame.dirty.selection or frame.dirty.cursor or frame.dirty.scrollbar or frame.dirty.blink;
+            const terminal_dirty = frame.dirty.differenceWith(.of(.overlay)).any();
             if (!blur_active or terminal_dirty) {
                 self.blur.invalidate();
             } else if (self.blur.hasCachedPyramid(scene_key)) {
@@ -256,15 +256,15 @@ pub fn Renderer(comptime option: TerminalOption) type {
             gl.enable(gl.BLEND);
 
             // Upload dirty GPU instance buffers once before any offscreen capture pass.
-            if (frame.dirty.cells or frame.dirty.selection) {
+            if (frame.dirty.bits.cells or frame.dirty.bits.selection) {
                 if (frame.bg_spliced_range) |spliced| {
                     self.background.uploadRange(frame.background_instances, spliced.offset, spliced.count);
                 } else {
                     self.background.upload(frame.background_instances);
                 }
             }
-            if (frame.dirty.selection) self.selection.upload(frame.selection_instances);
-            if (frame.dirty.cells) {
+            if (frame.dirty.bits.selection) self.selection.upload(frame.selection_instances);
+            if (frame.dirty.bits.cells) {
                 self.cell.uploadRanges(
                     frame.gray_instances,
                     frame.color_instances,
@@ -346,7 +346,7 @@ pub fn Renderer(comptime option: TerminalOption) type {
             self.drawTextPasses(frame, frame_dimension, glyphs, ink_mask, cursor_state.blink_on, cursor_state.blink_rapid_on);
 
             // Pass 4: cursor
-            if (frame.dirty.cursor) self.cursor.upload(frame.cursor_state);
+            if (frame.dirty.bits.cursor) self.cursor.upload(frame.cursor_state);
             if (frame.cursor_state.shouldDraw()) {
                 self.cursor.draw(
                     frame.cursor_state,
@@ -454,7 +454,7 @@ pub fn Renderer(comptime option: TerminalOption) type {
                 .blink_rapid_on = blink_rapid_on,
             };
 
-            if (frame.dirty.cells or frame.dirty.blink or !self.selection_blur.hasCachedPyramid(key)) {
+            if (frame.dirty.bits.cells or frame.dirty.bits.blink or !self.selection_blur.hasCachedPyramid(key)) {
                 self.selection_blur.beginScene(fb_w, fb_h);
                 self.clearScene(background_color);
                 self.background.draw(
