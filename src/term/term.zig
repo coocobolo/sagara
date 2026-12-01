@@ -288,38 +288,38 @@ pub const AnsiMode = enum(u16) {
 /// The mouse buttons held down, so motion reports can name the one
 /// being dragged.
 pub const HeldButtons = struct {
-    mask: u3 = 0,
+    held: std.EnumSet(MouseButton) = .empty,
     last: ?MouseButton = null,
 
     /// Records a press of `button`.
     pub fn press(self: *HeldButtons, button: MouseButton) void {
-        self.mask |= bit(button);
+        self.held.insert(button);
         self.last = button;
     }
 
     /// Records a release of `button`.
     pub fn release(self: *HeldButtons, button: MouseButton) void {
-        self.mask &= ~bit(button);
+        self.held.remove(button);
         if (self.last == button) self.last = null;
     }
 
     /// True while `button` is held.
     pub fn isHeld(self: HeldButtons, button: MouseButton) bool {
-        return self.mask & bit(button) != 0;
+        return self.held.contains(button);
     }
 
     /// The button a motion report names: the last one pressed while it
     /// is held, else the lowest held, else null.
     pub fn dragged(self: HeldButtons) ?MouseButton {
         if (self.last) |button| return button;
-        if (self.mask == 0) return null;
-        return @enumFromInt(@ctz(self.mask));
-    }
-
-    fn bit(button: MouseButton) u3 {
-        return @as(u3, 1) << @intFromEnum(button);
+        var it = self.held.iterator();
+        return it.next();
     }
 };
+
+comptime {
+    std.debug.assert(@sizeOf(HeldButtons) == 3);
+}
 
 pub const Option = struct {
     max_rows: usize,
