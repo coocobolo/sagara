@@ -145,6 +145,7 @@ Fuzz targets live in `src/fuzz/`, one per file:
 | `utf8` | random bytes to `InputEngine` | output matches a table 3-7 reference decoder |
 | `grapheme` | code point sequences | `Breaker` matches a reference UAX #29 segmenter |
 | `wcwidth` | code points | `wcwidth` matches the UCD oracle |
+| `selection` | selection anchors, kinds and endpoints over a real terminal | no panic or leak; out-of-grid columns extract like the clamped edge column; extraction stays within its buffer |
 
 `harness.zig` holds the shared `Source` (Smith under `--fuzz`, a
 seeded PRNG otherwise) and the mutator; `invariants.zig` holds the

@@ -33,7 +33,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [config, parser, terminal, strings, utf8, grapheme, wcwidth, hyperlink]
+        target: [config, parser, terminal, strings, utf8, grapheme, wcwidth, hyperlink, selection]
     env:
       # Fuzzing time per target: 2 minutes on push and PR, an hour nightly,
       # 10 minutes in the weekly ReleaseSafe pass. Runs per second differ
