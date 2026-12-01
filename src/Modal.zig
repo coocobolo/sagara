@@ -24,8 +24,9 @@ const Modal = @This();
 pub const max_clipboard_bytes: usize = std.meta.fieldInfo(term.Option, .max_clipboard_bytes).defaultValue().?;
 
 /// Main-thread copy of an OSC 52 write, with room for the trailing NUL byte.
-/// Owned; allocated in `init` and freed in `deinit`.
-clipboard_buf: *[max_clipboard_bytes + 1]u8,
+/// Owned; lazily allocated on first OSC 52 use via `ensureClipboardBuf` and
+/// freed in `deinit`.
+clipboard_buf: ?*[max_clipboard_bytes + 1]u8 = null,
 /// Config or startup banner deferred while the window was unfocused.
 /// Lazily heap-allocated only on the cold unfocused-banner path; freed on
 /// consume, clear, or `deinit`.
@@ -188,10 +189,9 @@ pub const clipboard_deny: u8 = 2;
 
 const base64_encoder = std.base64.standard.Encoder;
 
-/// Allocates the OSC 52 clipboard staging buffer and stores any initial deferred banner.
+/// Stores any initial deferred banner. The OSC 52 staging buffer is allocated
+/// lazily on first clipboard use via `ensureClipboardBuf`.
 pub fn init(gpa: std.mem.Allocator, initial_banner: ?PendingAlert) std.mem.Allocator.Error!Modal {
-    const clipboard_buf = try gpa.create([max_clipboard_bytes + 1]u8);
-    errdefer gpa.destroy(clipboard_buf);
     var pending_banner: ?*PendingAlert = null;
     if (initial_banner) |banner| {
         const ptr = try gpa.create(PendingAlert);
@@ -199,15 +199,17 @@ pub fn init(gpa: std.mem.Allocator, initial_banner: ?PendingAlert) std.mem.Alloc
         pending_banner = ptr;
     }
     return .{
-        .clipboard_buf = clipboard_buf,
         .pending_banner = pending_banner,
     };
 }
 
-/// Frees the OSC 52 clipboard staging buffer and any deferred banner.
+/// Frees the OSC 52 clipboard staging buffer (if allocated) and any deferred banner.
 pub fn deinit(self: *Modal, gpa: std.mem.Allocator) void {
     self.clearBanner(gpa);
-    gpa.destroy(self.clipboard_buf);
+    if (self.clipboard_buf) |buf| {
+        gpa.destroy(buf);
+        self.clipboard_buf = null;
+    }
 }
 
 /// Frees and clears any deferred banner.
@@ -218,9 +220,13 @@ pub fn clearBanner(self: *Modal, gpa: std.mem.Allocator) void {
     }
 }
 
-/// Returns the writable OSC 52 payload buffer (excluding the trailing NUL slot).
-pub fn clipboardPayloadBuf(self: *Modal) *[max_clipboard_bytes]u8 {
-    return self.clipboard_buf[0..max_clipboard_bytes];
+/// Returns the OSC 52 staging buffer (including the trailing NUL slot),
+/// allocating it on first use. Owned by `self` and freed in `deinit`.
+pub fn ensureClipboardBuf(self: *Modal, gpa: std.mem.Allocator) std.mem.Allocator.Error!*[max_clipboard_bytes + 1]u8 {
+    if (self.clipboard_buf) |buf| return buf;
+    const buf = try gpa.create([max_clipboard_bytes + 1]u8);
+    self.clipboard_buf = buf;
+    return buf;
 }
 
 /// Returns true once the user or close policy has confirmed window closure.

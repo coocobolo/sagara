@@ -2466,11 +2466,15 @@ fn mouseCellPos(self: *App, xpos: f32, ypos: f32, grid_cols: u16, grid_rows: u16
 /// Applies or answers the pending OSC 52 request.
 fn handleClipboard(self: *App) void {
     if (self.modal.pending_clipboard != .none) return;
-    const request = self.driver.takeClipboard(self.modal.clipboardPayloadBuf()) orelse return;
+    const buf = self.modal.ensureClipboardBuf(self.allocator) catch |err| {
+        log.err("OSC 52: cannot allocate staging buffer: {t}", .{err});
+        return;
+    };
+    const request = self.driver.takeClipboard(buf[0..Modal.max_clipboard_bytes]) orelse return;
     const policy = Modal.effectiveClipboardPolicy(self.config.clipboard, self.modal.clipboard_session);
     switch (Modal.clipboardAction(policy, request)) {
         .ignore => log.debug("OSC 52: ignored {t}", .{request}),
-        .set => |targets| applyClipboardWrite(targets, request.write.data, &self.window, self.modal.clipboard_buf),
+        .set => |targets| applyClipboardWrite(targets, request.write.data, &self.window, buf),
         .reply_selection => |targets| applyClipboardRead(self.allocator, targets, request.read.control_format, &self.window, &self.driver),
         .reply_empty => {
             const read = request.read;
@@ -2523,13 +2527,13 @@ fn maybeOpenClipboardDialog(self: *App) void {
 pub fn allowPendingClipboard(
     gpa: std.mem.Allocator,
     req: Modal.PendingClipboard,
-    buf: *[Modal.max_clipboard_bytes + 1]u8,
+    buf: ?*[Modal.max_clipboard_bytes + 1]u8,
     window: *Window,
     driver: *Driver,
 ) void {
     switch (req) {
         .none => {},
-        .write => |w| applyClipboardWrite(w.targets, buf[0..w.len], window, buf),
+        .write => |w| if (buf) |b| applyClipboardWrite(w.targets, b[0..w.len], window, b),
         .read => |r| applyClipboardRead(gpa, r.targets, r.control_format, window, driver),
     }
 }

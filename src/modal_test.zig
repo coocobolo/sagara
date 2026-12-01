@@ -201,3 +201,21 @@ test "Modal: banner deferral while unfocused and flush on focus" {
     try testing.expect(!modal.deferOrClearBanner(testing.allocator, false, false, .warn, "Config warning", "deprecated"));
     try testing.expect(modal.pending_banner == null);
 }
+
+test "Modal: clipboard staging buffer is allocated lazily on first use" {
+    const testing = std.testing;
+
+    // Without an initial banner, init performs zero allocations.
+    var modal: Modal = try .init(testing.failing_allocator, null);
+    try testing.expect(modal.clipboard_buf == null);
+    modal.deinit(testing.failing_allocator);
+
+    // First ensureClipboardBuf allocates once; subsequent calls reuse the same buffer.
+    var lazy: Modal = try .init(testing.allocator, null);
+    defer lazy.deinit(testing.allocator);
+    try testing.expect(lazy.clipboard_buf == null);
+
+    const first = try lazy.ensureClipboardBuf(testing.allocator);
+    const second = try lazy.ensureClipboardBuf(testing.allocator);
+    try testing.expectEqual(first, second);
+}
