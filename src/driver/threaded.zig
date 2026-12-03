@@ -126,10 +126,23 @@ pub fn Driver(comptime option: Option) type {
             if (latency_trace.enabled) @splat(0) else {},
 
         comptime {
-            std.debug.assert(@offsetOf(Self, "last_frame") / 64 != @offsetOf(Self, "shared_modes") / 64);
-            std.debug.assert(@offsetOf(Self, "last_frame") / 64 != @offsetOf(Self, "shared_events") / 64);
-            std.debug.assert(@offsetOf(Self, "last_frame") / 64 != @offsetOf(Self, "shared_resize") / 64);
-            std.debug.assert(@offsetOf(Self, "shared_modes") / 64 != @offsetOf(Self, "shared_events") / 64);
+            // The three cross-thread atomics (modes, events, resize) and the
+            // GUI-local last_frame each live on their own 64-byte cache line
+            // (README "Cache line isolation"). Assert every pair so a field
+            // added later cannot move two onto one line.
+            const cache_line = 64;
+            const offsets = [_]usize{
+                @offsetOf(Self, "last_frame") / cache_line,
+                @offsetOf(Self, "shared_modes") / cache_line,
+                @offsetOf(Self, "shared_events") / cache_line,
+                @offsetOf(Self, "shared_resize") / cache_line,
+            };
+            for (offsets, 0..) |o, i| {
+                for (offsets[i + 1 ..], i + 1..) |p, j| {
+                    std.debug.assert(o != p);
+                    _ = j;
+                }
+            }
         }
 
         pub const Modes = SharedModes;
