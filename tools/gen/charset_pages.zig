@@ -144,7 +144,7 @@ fn parseHex(text: []const u8) ?u16 {
 /// The body of the first `#define map_<macro>(code...` that holds a
 /// `switch`: xterm also defines empty fallbacks for builds without wide
 /// characters.
-fn macroBody(header: []const u8, macro: []const u8) Error![]const u8 {
+pub fn macroBody(header: []const u8, macro: []const u8) Error![]const u8 {
     var buf: [64]u8 = undefined;
     const needle = std.fmt.bufPrint(&buf, "#define map_{s}(code", .{macro}) catch return error.MissingMacro;
     var pos: usize = 0;
@@ -218,7 +218,7 @@ fn findEntry(line: []const u8) ?usize {
 
 /// `UNI(0x21, 0x23B7)`, `XXX(0x31, PUA(0))`, `XXX(0x5F, UNDEF)` or
 /// `MAP(0x40, XK_Adiaeresis) /* U+00C4 ... */`.
-fn parseEntry(text: []const u8, undef: u16, pua: u16) Error!struct { code: u16, cp: u16 } {
+pub fn parseEntry(text: []const u8, undef: u16, pua: u16) Error!struct { code: u16, cp: u16 } {
     const args = text[4..];
     const code = parseHex(args) orelse return error.BadEntry;
     const comma = mem.indexOfScalar(u8, args, ',') orelse return error.BadEntry;

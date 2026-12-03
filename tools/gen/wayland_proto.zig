@@ -98,7 +98,7 @@ pub fn main(init: std.process.Init) !void {
     ucd.log(gen_name, "wrote {s} from {d} protocol files", .{ std.fs.path.basename(out_path), file_count });
 }
 
-fn emitSanitized(
+pub fn emitSanitized(
     w: *std.Io.Writer,
     allocator: std.mem.Allocator,
     seen_decls: *std.StringHashMapUnmanaged(void),
@@ -169,7 +169,7 @@ fn emitSanitized(
 }
 
 /// The directive word of a preprocessor line, or null for ordinary source.
-fn directiveName(trimmed: []const u8) ?[]const u8 {
+pub fn directiveName(trimmed: []const u8) ?[]const u8 {
     if (!std.mem.startsWith(u8, trimmed, "#")) return null;
     var rest = trimmed[1..];
     while (rest.len > 0 and (rest[0] == ' ' or rest[0] == '\t')) rest = rest[1..];
