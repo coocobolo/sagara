@@ -445,6 +445,17 @@ test "KitOverlay: link menu shows a target and copies on action" {
     try testing.expect(!kit.linkMenuOpen());
 }
 
+test "KitOverlay: an open link menu holds the press for its release" {
+    var fixture: Fixture = try .init(1);
+    defer fixture.deinit();
+    const kit = fixture.kit;
+
+    try testing.expect(!kit.holdsPress());
+    kit.openLinkMenu("https://example.com", 400, 300);
+    try testing.expect(kit.linkMenuOpen());
+    try testing.expect(kit.holdsPress());
+}
+
 test "KitOverlay: its size" {
     // Nearly all of it is two tables: the font's kerning pairs, and
     // the painter's 2048 instances of 64 bytes with its glyph position cache.
