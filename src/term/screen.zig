@@ -296,8 +296,6 @@ pub fn Screen(comptime option: Option) type {
         /// Invariant: row_map is a permutation of 0..active_rows-1.
         row_map: []u16,
 
-        row_map_generation: u32 = 0,
-
         row_map_lo: u16 = 0,
         row_map_hi: u16 = 0, // inclusive; only meaningful when row_map_is_identity == false
 
@@ -1448,10 +1446,8 @@ pub fn Screen(comptime option: Option) type {
         ///           content toward `hi`.
         ///
         /// Also lazily materializes the full identity map on first mutation
-        /// (once per lifecycle, not once per call) and bumps `row_map_generation`
-        /// exactly once per actual permutation. No-op rotations (amount == 0 or
-        /// amount % len == 0) skip both the identity materialization and the
-        /// generation bump entirely.
+        /// (once per lifecycle, not once per call). No-op rotations (amount == 0
+        /// or amount % len == 0) skip the identity materialization entirely.
         fn rotateRowMapRegion(
             self: *Self,
             affected_lo: usize,
@@ -1558,8 +1554,6 @@ pub fn Screen(comptime option: Option) type {
 
                 std.mem.rotate(u16, slice, left_amount);
             }
-
-            self.row_map_generation +%= 1;
         }
 
         /// Slow path for canonicalizing a non-identity row_map.
@@ -1646,7 +1640,6 @@ pub fn Screen(comptime option: Option) type {
             self.row_map_is_identity = true;
             self.row_map_lo = 0;
             self.row_map_hi = 0;
-            self.row_map_generation +%= 1;
         }
 
         /// Physically reorders rows when a non-identity row_map is pending.
