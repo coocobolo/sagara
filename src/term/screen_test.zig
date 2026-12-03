@@ -1178,6 +1178,40 @@ test "scrollDown: generation bumped" {
     try testing.expectEqual(gen + 1, s.generation);
 }
 
+test "row_map: a permutation of 0..active_rows-1 after every region scroll" {
+    const alloc = testing.allocator;
+    var s = try altScreen(alloc);
+    defer s.deinit(alloc);
+
+    // The documented invariant (screen.zig row_map comment): the first
+    // `active_rows` entries map each logical row to a distinct offset, so
+    // `physRow` never aliases two logical rows onto one physical row.
+    var seen: std.bit_set.StaticBitSet(test_max_rows) = .empty;
+    for (0..s.active_rows) |r| {
+        const mapped = s.row_map[r];
+        try testing.expect(mapped < s.active_rows);
+        try testing.expect(!seen.isSet(mapped));
+        seen.set(mapped);
+    }
+
+    // A mix of partial-region scrolls rotates row_map into a non-identity
+    // permutation; the invariant must survive each.
+    s.scroll_top = 2;
+    s.scroll_bottom = 11;
+    s.scrollUp(3);
+    s.scrollDown(5);
+    s.insertLines(4);
+    s.deleteLines(2);
+
+    var seen2: std.bit_set.StaticBitSet(test_max_rows) = .empty;
+    for (0..s.active_rows) |r| {
+        const mapped = s.row_map[r];
+        try testing.expect(mapped < s.active_rows);
+        try testing.expect(!seen2.isSet(mapped));
+        seen2.set(mapped);
+    }
+}
+
 test "scrollDown: line_attrs shift correctly" {
     const alloc = testing.allocator;
     var s = try altScreen(alloc);

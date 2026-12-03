@@ -33,6 +33,20 @@ fn expectScreen(s: anytype) !void {
         try testing.expect(s.scroll_top <= s.scroll_bottom);
         try testing.expect(s.scroll_bottom < s.active_rows);
     }
+    // row_map[0..active_rows] is a permutation of 0..active_rows-1: region
+    // scrolls rotate the affected range, canonicalization restores identity,
+    // and every physical row maps back to exactly one logical row. Any
+    // duplicate or missing value would alias two logical rows onto one
+    // physical row and drop another (screen.zig row_map comment).
+    if (s.active_rows > 0) {
+        var seen: std.bit_set.StaticBitSet(Screen.Capacity.rows) = .empty;
+        for (0..s.active_rows) |r| {
+            const mapped = s.row_map[r];
+            try testing.expect(mapped < s.active_rows);
+            try testing.expect(!seen.isSet(mapped));
+            seen.set(mapped);
+        }
+    }
     // The intern table compacts before it passes `grapheme_compact_at`,
     // which is twice the live clusters, and no more clusters can be live
     // than there are cells.

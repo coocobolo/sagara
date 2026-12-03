@@ -160,6 +160,14 @@ pub fn Screen(comptime option: Option) type {
     return struct {
         const Self = @This();
 
+        /// Compile-time capacity bounds, for callers that size buffers
+        /// (including invariant checks) from the same constants that
+        /// allocate the ring.
+        pub const Capacity = struct {
+            pub const rows = option.max_rows;
+            pub const cols = option.max_cols;
+        };
+
         /// Buffer role passed to `init`.
         pub const Role = enum {
             /// Full scrollback ring (`ceilPowerOfTwo(max_rows + max_scrollback)`)
