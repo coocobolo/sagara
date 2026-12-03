@@ -605,6 +605,16 @@ pub fn build(b: *std.Build) !void {
     test_step.dependOn(tests.run(tests.add("test-theme-check", check_theme_module, test_filters)));
     test_step.dependOn(tests.run(tests.add("test-layout", layout_module, test_filters)));
 
+    // The generators run host-side with only `std`, so their shared helpers
+    // (UCD line policy, preprocessor handling and emitted-literal escaping)
+    // are tested without a display.
+    const gen_test_module = b.createModule(.{
+        .root_source_file = b.path("tools/gen/root.zig"),
+        .target = b.graph.host,
+        .optimize = .Debug,
+    });
+    test_step.dependOn(tests.run(tests.add("test-gen", gen_test_module, test_filters)));
+
     // Fuzzing (see CONTRIBUTING.md, "Fuzzing"):
     //   - One target per file in src/fuzz/, each built on
     //     src/fuzz/harness.zig. Adding one is a row in `fuzz_targets`.
