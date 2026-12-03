@@ -15,6 +15,11 @@ const term = @import("../term/term.zig");
 pub fn expectTerminal(t: anytype) !void {
     try expectScreen(&t.primary);
     try expectScreen(&t.alternate);
+    // Both screens share one type and are resized together, so the active
+    // area dimensions must agree; switchScreen relies on it (its assert is
+    // debug-only, so a ReleaseFast misalignment would corrupt silently).
+    try testing.expectEqual(t.primary.active_rows, t.alternate.active_rows);
+    try testing.expectEqual(t.primary.active_cols, t.alternate.active_cols);
     try testing.expect(t.response.len <= term.Response.capacity);
     try testing.expect(t.osc.len <= t.osc.buf.len);
     try testing.expect(t.dcs.len <= t.dcs.buf.len);

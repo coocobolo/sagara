@@ -65,6 +65,33 @@ test "resize: updates both screens" {
     try testing.expectEqual(16, t.alternate.active_cols);
 }
 
+test "resize: a dimension change keeps both screens aligned through a screen switch" {
+    // The alternate screen must stay exactly as large as the primary: a
+    // switch copies the cursor, margins and tab stops across and relies on
+    // the sizes matching (term.zig switchScreen assert). A resize that
+    // leaves one screen behind would corrupt the other on the next switch,
+    // so the invariant is checked right after each size-changing resize.
+    var t = try Term.init(alloc);
+    defer t.deinit(alloc);
+
+    t.resize(6, 12);
+    try testing.expectEqual(t.primary.active_rows, t.alternate.active_rows);
+    try testing.expectEqual(t.primary.active_cols, t.alternate.active_cols);
+    try testing.expectEqual(6, t.primary.active_rows);
+    try testing.expectEqual(12, t.primary.active_cols);
+
+    t.resize(10, 18);
+    try testing.expectEqual(t.primary.active_rows, t.alternate.active_rows);
+    try testing.expectEqual(t.primary.active_cols, t.alternate.active_cols);
+
+    // Switch to the alternate screen and back; both must carry the same
+    // dimensions through the copy.
+    t.feed("\x1b[?1049h");
+    try testing.expectEqual(t.primary.active_rows, t.alternate.active_rows);
+    t.feed("\x1b[?1049l");
+    try testing.expectEqual(t.primary.active_rows, t.alternate.active_rows);
+}
+
 test "resize: reflows primary screen on column change" {
     var t = try Term.init(alloc);
     defer t.deinit(alloc);
