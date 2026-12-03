@@ -40,7 +40,7 @@ pub const State = enum(u8) {
     /// xterm does. Unlike OSC, BEL does not end a DCS.
     dcs_escape,
 
-    pub const count: usize = 16;
+    pub const count: usize = std.meta.tags(@This()).len;
 
     /// Scans `bytes` from the beginning and returns the index of the
     /// first byte where the stops fires, or `bytes.len` if every continues it.
@@ -233,6 +233,16 @@ const Entry = extern struct {
     exit: Action,
     entry: Action,
 };
+
+comptime {
+    // The table is indexed by (State, byte); every state must fit the
+    // compact enum and the table cells must stay byte-sized. A tag
+    // beyond 255 or an Action beyond 255 breaks both.
+    std.debug.assert(@sizeOf(State) == 1);
+    std.debug.assert(@sizeOf(Action) == 1);
+    std.debug.assert(@sizeOf(Entry) == 4);
+    std.debug.assert(State.count <= std.math.maxInt(u8) + 1);
+}
 
 const entries: [State.count][256]Entry = makeEntries();
 
@@ -732,12 +742,6 @@ pub const Parameter = packed struct(u16) {
     separator: enum(u1) { sub_parameter, parameter },
 
     pub const Value = @TypeOf(default.value);
-
-    pub fn format(self: Self, writer: *std.Io.Writer) std.Io.Writer.Error!void {
-        try writer.print("Parameter\n", .{});
-        try writer.print(".value={x}\n", .{self.value});
-        try writer.print(".separator={}\n", .{self.separator});
-    }
 
     pub const default: Self = .{
         .value = 0,
