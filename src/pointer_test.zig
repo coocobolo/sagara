@@ -6,6 +6,7 @@ const std = @import("std");
 const Pointer = @import("Pointer.zig");
 const Selection = @import("Selection.zig");
 const Window = @import("platform/Window.zig");
+const Event = @import("platform/Event.zig");
 
 const Visibility = Pointer.Visibility;
 
@@ -205,4 +206,59 @@ test "Pointer.onMove and updateLinkHint: emit effects only on state change" {
     try testing.expect(p.updateLinkHint(7, true).eql(.of(.redraw)));
     try testing.expect(p.updateLinkHint(7, true).isEmpty());
     try testing.expect(p.updateLinkHint(7, false).eql(.of(.redraw)));
+}
+
+test "Pointer: a modifier's own key event folds its transition into the held state" {
+    const testing = std.testing;
+
+    const ctrl_press: Event.KeyEvent = .{
+        .window = undefined, // not read by modsAfterEvent
+        .key = .left_control,
+        .mods = .{ .ctrl = false },
+        .action = .press,
+    };
+    try testing.expect(Pointer.modsAfterEvent(ctrl_press).ctrl);
+
+    const ctrl_release: Event.KeyEvent = .{
+        .window = undefined,
+        .key = .right_control,
+        .mods = .{ .ctrl = true },
+        .action = .release,
+    };
+    try testing.expect(!Pointer.modsAfterEvent(ctrl_release).ctrl);
+
+    const shift_press: Event.KeyEvent = .{
+        .window = undefined,
+        .key = .right_shift,
+        .mods = .{ .shift = false },
+        .action = .press,
+    };
+    try testing.expect(Pointer.modsAfterEvent(shift_press).shift);
+
+    // A non-modifier event keeps the state the backend reported.
+    const letter: Event.KeyEvent = .{
+        .window = undefined,
+        .key = .a,
+        .mods = .{ .ctrl = true },
+        .action = .press,
+    };
+    try testing.expect(Pointer.modsAfterEvent(letter).ctrl);
+}
+
+test "Pointer: updateMods stores the folded state and asks for one redraw" {
+    const testing = std.testing;
+    var pointer: Pointer = .{};
+
+    const ctrl_press: Event.KeyEvent = .{
+        .window = undefined,
+        .key = .left_control,
+        .mods = .{ .ctrl = false },
+        .action = .press,
+    };
+    const first = pointer.updateMods(ctrl_press);
+    try testing.expect(pointer.mods_down.ctrl);
+    try testing.expect(first.has(.redraw));
+
+    const second = pointer.updateMods(ctrl_press);
+    try testing.expect(!second.has(.redraw));
 }
