@@ -29,3 +29,21 @@ test "ansi: table indexing and RGB conversion" {
         try std.testing.expectEqual(rgb.b, @as(u8, @intCast((u >> 8) & 0xFF)));
     }
 }
+
+test "ansi: the 6x6x6 cube and the gray ramp follow the xterm formulas" {
+    const levels = [_]u8{ 0, 95, 135, 175, 215, 255 };
+    for (16..232) |i| {
+        const n = i - 16;
+        const rgb = indexedRgb(@intCast(i));
+        try std.testing.expectEqual(levels[n / 36], rgb.r);
+        try std.testing.expectEqual(levels[(n % 36) / 6], rgb.g);
+        try std.testing.expectEqual(levels[n % 6], rgb.b);
+    }
+    for (232..256) |i| {
+        const v: u8 = @intCast(8 + (i - 232) * 10);
+        const rgb = indexedRgb(@intCast(i));
+        try std.testing.expectEqual(v, rgb.r);
+        try std.testing.expectEqual(v, rgb.g);
+        try std.testing.expectEqual(v, rgb.b);
+    }
+}
