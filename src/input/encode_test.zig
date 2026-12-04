@@ -187,6 +187,43 @@ test "encode: 7-bit controls for the same keys" {
     try expectKey("\x1bOp", .kp_0, 0, .{ .keypad_app = true });
 }
 
+test "encode: every key, modifier set and mode stays in bounds and is deterministic" {
+    var buf: [encode.max_len]u8 = undefined;
+    var longest: usize = 0;
+    for (std.enums.values(Key)) |key| {
+        for (0..16) |bits| {
+            const mods: Modifiers = @bitCast(@as(u8, @intCast(bits)));
+            for (std.enums.values(encode.ModifyOtherKeys)) |level| {
+                for ([_]bool{ false, true }) |cursor| {
+                    for ([_]bool{ false, true }) |keypad| {
+                        for ([_]bool{ false, true }) |eight| {
+                            const modes: encode.Modes = .{
+                                .modify_other_keys = level,
+                                .cursor_keys = cursor,
+                                .keypad_app = keypad,
+                                .eight_bit_controls = eight,
+                            };
+                            const first = encode.encode(key, mods, modes, &buf);
+                            // `Out.print` treats an overflow as unreachable, so a
+                            // sequence longer than the buffer is UB, not an error.
+                            try testing.expect(first.len <= encode.max_len);
+                            var copy: [encode.max_len]u8 = undefined;
+                            @memcpy(copy[0..first.len], first);
+                            const second = encode.encode(key, mods, modes, &buf);
+                            try testing.expectEqualSlices(u8, copy[0..first.len], second);
+                            // A modifier key never sends bytes.
+                            if (key.isModifier()) try testing.expectEqual(@as(usize, 0), first.len);
+                            longest = @max(longest, first.len);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // The documented maximum is 12 bytes; keep headroom in `max_len`.
+    try testing.expect(longest <= 12);
+}
+
 test "encode: Home and End follow DECCKM like the arrows, as in xterm" {
     try expectKey("\x1b[H", .home, 0, .{});
     try expectKey("\x1b[F", .end, 0, .{});

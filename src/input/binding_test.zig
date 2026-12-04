@@ -17,6 +17,16 @@ test "matchBinding: the key and the exact modifiers must match" {
     try testing.expectEqual(null, matchBinding(bindings, .q, .{ .ctrl = true }));
 }
 
+test "default_keymap: no two bindings share a key and modifier set" {
+    // `matchBinding` returns the first match, so a duplicate would silently
+    // shadow the later binding.
+    for (default_keymap, 0..) |a, i| {
+        for (default_keymap[i + 1 ..]) |b| {
+            try testing.expect(!(a.key == b.key and a.mods.eql(b.mods)));
+        }
+    }
+}
+
 test "default_keymap: ctrl+shift+comma opens settings" {
     try testing.expectEqual(Action.open_settings, matchBinding(default_keymap, .comma, .{ .ctrl = true, .shift = true }).?);
     try testing.expectEqual(Action.wellbeing_widget, matchBinding(default_keymap, .t, .{ .ctrl = true, .shift = true }).?);
