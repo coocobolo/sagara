@@ -25,6 +25,32 @@ test "Style: 12 bytes, encodes and decodes every color kind" {
     try testing.expect(Style.init(.default, .default, .default).isDefault());
 }
 
+test "Style: link ID packs across the three keys and round-trips for every UrlTable.Id" {
+    const UrlTable = @import("UrlTable.zig");
+    const colors = [_][3]Color{
+        .{ .default, .default, .default },
+        .{ .{ .indexed = 1 }, .{ .rgb = .{ .r = 10, .g = 20, .b = 30 } }, .{ .indexed = 255 } },
+        .{ .{ .rgb = .{ .r = 255, .g = 0, .b = 128 } }, .default, .{ .rgb = .{ .r = 1, .g = 2, .b = 3 } } },
+    };
+    var id: UrlTable.Id = 0;
+    while (true) : (id += 1) {
+        for (colors) |c| {
+            const base = Style.init(c[0], c[1], c[2]);
+            const linked = base.withLink(id);
+            // The 16-bit ID splits 6/6/4 across fg, bg and underline.
+            try testing.expectEqual(id, linked.linkId());
+            // Link bits sit above the color bits; decoding still gives the color.
+            try testing.expectEqual(c[0], Style.decode(linked.fg));
+            try testing.expectEqual(c[1], Style.decode(linked.bg));
+            try testing.expectEqual(c[2], Style.decode(linked.underline));
+            // A second `withLink` replaces the first ID rather than OR-ing it in.
+            const other: UrlTable.Id = if (id == 0) 7 else 0;
+            try testing.expectEqual(id, linked.withLink(other).withLink(id).linkId());
+        }
+        if (id == std.math.maxInt(UrlTable.Id)) break;
+    }
+}
+
 test "Style.Table intern: the default style is ID 0 and is never stored" {
     var t = try Table.init(testing.allocator);
     defer t.deinit(testing.allocator);
@@ -182,4 +208,69 @@ test "Style.Table reset: a table reset with few or many live styles is empty and
         try testing.expectEqual(@as(Style.Id, 1), t.intern(rgbStyle(7)).?);
         t.reset();
     }
+}
+
+/// Every ID below `high` is either live or on the free list exactly once,
+/// and the hash index holds exactly the live IDs, each once.
+fn expectTableIntegrity(t: *const Table) !void {
+    var on_free: Table.InUse = .empty;
+    for (t.free[0..t.free_len]) |id| {
+        try testing.expect(id > 0 and id < t.high);
+        try testing.expect(!t.live.isSet(id));
+        try testing.expect(!on_free.isSet(id));
+        on_free.set(id);
+    }
+
+    var id: Style.Id = 1;
+    while (id < t.high) : (id += 1) {
+        try testing.expect(t.live.isSet(id) != on_free.isSet(id));
+    }
+
+    var indexed: Table.InUse = .empty;
+    for (0..t.index.len) |i| {
+        const slot_id = t.index[i];
+        if (slot_id == 0) continue;
+        try testing.expect(t.live.isSet(slot_id));
+        try testing.expect(!indexed.isSet(slot_id));
+        indexed.set(slot_id);
+    }
+    try testing.expectEqual(t.count(), indexed.count());
+}
+
+test "Style.Table: free_len + live.count() == high-1 across intern/sweep/reset" {
+    var prng = std.Random.DefaultPrng.init(0x51e5_2026);
+    const rnd = prng.random();
+    var t = try Table.init(testing.allocator);
+    defer t.deinit(testing.allocator);
+
+    // Fill the table so every ID is live and `high == capacity`; then sweeps
+    // and further interns exercise the free-list reuse path a small table
+    // would never reach.
+    const filled = fill(&t);
+    try testing.expectEqual(@as(usize, Table.capacity - 1), @as(usize, t.high - 1));
+
+    var in_use: Table.InUse = .empty;
+    for (0..300) |step| {
+        switch (rnd.uintLessThan(u8, 10)) {
+            0...6 => _ = t.intern(rgbStyle(rnd.uintLessThan(u32, filled + 300))),
+            7...8 => {
+                // Sweep, keeping a random subset of the live IDs.
+                in_use = .empty;
+                var it = t.live.iterator(.{});
+                while (it.next()) |live_id| if (rnd.boolean()) in_use.set(@intCast(live_id));
+                _ = t.sweep(&in_use);
+            },
+            9 => t.requestSweep(),
+            else => unreachable,
+        }
+        try testing.expectEqual(@as(usize, t.high - 1), @as(usize, t.free_len) + t.count());
+        if (step % 37 == 0) try expectTableIntegrity(&t);
+    }
+    try expectTableIntegrity(&t);
+
+    // A reset after all that accounting leaves an empty, reusable table.
+    t.reset();
+    try testing.expectEqual(@as(usize, 0), @as(usize, t.free_len));
+    try testing.expectEqual(@as(usize, 0), t.count());
+    try expectTableIntegrity(&t);
 }

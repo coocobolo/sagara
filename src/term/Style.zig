@@ -147,6 +147,10 @@ pub const Table = struct {
     comptime {
         std.debug.assert(std.math.isPowerOfTwo(index_len));
         std.debug.assert(capacity - 1 <= std.math.maxInt(Id));
+        // Keep the "Memory" note above true: 192 + 64 + 32 KiB.
+        std.debug.assert(@sizeOf([capacity]Style) == 192 * 1024);
+        std.debug.assert(@sizeOf([index_len]Id) == 64 * 1024);
+        std.debug.assert(@sizeOf([capacity]Id) == 32 * 1024);
     }
 
     /// Styles by ID. Slots at or above `high`, or not in `live`, are unused.

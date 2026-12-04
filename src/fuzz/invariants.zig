@@ -90,6 +90,10 @@ fn expectWidePairs(s: anytype) !void {
 /// style; its blank style is background-only either way, or the default.
 fn expectStyles(s: anytype) !void {
     const table = &s.styles;
+    // Structural accounting: every ID below `high` is either live or on the
+    // free list, exactly once (Style.Table invariant). A failure here means
+    // an ID was leaked, double-freed, or a live style was silently lost.
+    try testing.expect(@as(usize, table.free_len) + table.count() == table.high - 1);
     var rows = s.liveRows();
     while (rows.next()) |cells| for (cells) |cell| try expectLive(table, cell.style);
     const attr = s.cursor.attr;
